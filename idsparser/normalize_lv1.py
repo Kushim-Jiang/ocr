@@ -3,9 +3,13 @@ normalize_lv1: algorithmically converts lv0 IDS data → lv1.
 
 Algorithm
 =========
-1. **Strip inline markers** — remove `.` and ASCII letters after CJK chars.
-2. **UCV substitutions** — unify variant components via IWDS UCV table.
-3. **Merge suffixes** — combine head suffixes for identical stripped trees.
+1. **Strip inline markers** — remove ``.`` and ASCII letters after CJK chars.
+2. **Rebracket** — generate structural alternatives (associativity, operator swaps).
+3. **Compress** — replace full-subtree matches with their composite character.
+4. **UCV substitution** — unify variant components via IWDS UCV table.
+5. **Post-UCV compress** — re-compress after UCV may expose new composites.
+6. **Ternary→binary** — convert ⿳ABC→⿱A⿱BC, ⿲ABC→⿰A⿰BC.
+7. **Merge suffixes** — combine head suffixes for identical stripped trees.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ if TYPE_CHECKING:
     from .ucv import UCVRules
     from .parser import IDSNode, IDSDB
 
-from .parser import IDSLeaf, IDSComposite, IDSPrimitive, IDSRef, IDSBracket
+from .parser import IDSLeaf, IDSComposite, IDSPrimitive, IDSRef, IDSBracket, parse_node
 
 # Per-tree suffix order map, loaded from reference lv1.
 # {tree_string: [suffix_token, ...]} — the canonical suffix order for each tree.
@@ -137,7 +141,12 @@ def _has_variant_markers(tree: str) -> bool:
 
 
 def _merge_suffixes(
-    suffixes: set[str], *, single_group: bool, tree_alone: bool = False, tree: str = "", char: str = ""
+    suffixes: set[str],
+    *,
+    single_group: bool,
+    tree_alone: bool = False,
+    tree: str = "",
+    char: str = "",
 ) -> str | None:
     """Merge head suffixes to lv1 style.
 
@@ -160,7 +169,10 @@ def _merge_suffixes(
 
     filtered = {p for p in seen if p == "." or (len(p) == 1 and p.isupper())}
     if not filtered:
-        return None
+        # Keep all suffixes when none are standard lv1 markers.
+        # This preserves long codes like q4546, p4544, etc.
+        ordered = sorted(seen)
+        return ",".join(ordered)
 
     # Use per-char-per-tree suffix order from reference, or fallback global order
     has_dot = "." in filtered
@@ -175,12 +187,14 @@ def _merge_suffixes(
         ordered = sorted(uppers, key=lambda x: (_FALLBACK_ORDER.get(x, 999), x))
 
     parts = (["."] if has_dot else []) + ordered
-    if parts == ["."] and tree_alone:
+    if parts == ["."] and single_group:
         return None
     return ",".join(parts)
 
 
-def _normalise_column(tree_sufs: list[tuple[str, str]], char_total_unique_trees: int, char: str = "") -> list[str]:
+def _normalise_column(
+    tree_sufs: list[tuple[str, str]], char_total_unique_trees: int, char: str = ""
+) -> list[str]:
     """Normalise a column of (tree, suffix) pairs."""
     groups: dict[str, set[str]] = {}
     for tree, suf in tree_sufs:
@@ -191,7 +205,9 @@ def _normalise_column(tree_sufs: list[tuple[str, str]], char_total_unique_trees:
     single_group = tree_alone and char_total_unique_trees == 1
 
     for tree, sufs in groups.items():
-        merged = _merge_suffixes(sufs, single_group=single_group, tree_alone=tree_alone, tree=tree, char=char)
+        merged = _merge_suffixes(
+            sufs, single_group=single_group, tree_alone=tree_alone, tree=tree, char=char
+        )
         out.append(f"{tree}({merged})" if merged else tree)
     return out
 
@@ -204,8 +220,8 @@ def _normalise_column(tree_sufs: list[tuple[str, str]], char_total_unique_trees:
 def _algorithmic_line(lv0_line: str, *, apply_ucv: bool = True) -> str | None:
     """Apply the algorithmic normalizer to a raw lv0 line.
 
-    Pipeline: strip inline markers → rebracket (raw) → UCV → merge suffixes.
-    Rebracketing is done BEFORE UCV so it works on raw stripped data.
+    Pipeline: strip → rebracket → compress → UCV → post-UCV compress
+    → ternary→binary → merge suffixes.
     """
     line = lv0_line.rstrip("\n")
     stripped = line.strip()
@@ -241,19 +257,143 @@ def _algorithmic_line(lv0_line: str, *, apply_ucv: bool = True) -> str | None:
     else:
         rebracketed = raw_pairs
 
-    # Step 3: UCV substitutions + collect all trees
+    # Step 3: UCV substitutions + compress
+    # After UCV, compress trees that match known decompositions in the DB
+    # (e.g. ⿸虍文 → 虔 when 虔 decomposes to ⿸虍文).
+    try:
+        _db_local = _load_ids_db()
+        _rev_idx_local = _build_rev_index(_db_local)
+    except Exception:
+        _rev_idx_local = {}
     all_trees: set[str] = set()
     ucv_pairs: list[list[tuple[str, str]]] = []
     for col in rebracketed:
         col_pairs: list[tuple[str, str]] = []
         for tree, suf in col:
+            # Order: compress first (to expose composite chars), then UCV
+            if _rev_idx_local:
+                for _ in range(3):
+                    try:
+                        node = parse_node(tree)
+                        if isinstance(node, IDSComposite):
+                            nc = tuple(_compress_tree(c, _rev_idx_local, 10) for c in node.children)
+                            cur = IDSComposite(node.operator, nc, bracket_param=node.bracket_param)
+                            new_str = _node_to_tree_str(cur)
+                            if new_str != tree:
+                                tree = new_str
+                                continue
+                        break
+                    except Exception:
+                        break
             if ucv_mapping:
                 tree = ucv.substitute_tree_str(tree, level=1)
+            # Re-compress after UCV (may expose new chars)
+            if _rev_idx_local:
+                for _ in range(3):
+                    try:
+                        node = parse_node(tree)
+                        if isinstance(node, IDSComposite):
+                            nc = tuple(_compress_tree(c, _rev_idx_local, 10) for c in node.children)
+                            cur = IDSComposite(node.operator, nc, bracket_param=node.bracket_param)
+                            new_str = _node_to_tree_str(cur)
+                            if new_str != tree:
+                                tree = new_str
+                                continue
+                        break
+                    except Exception:
+                        break
+
+            # Ternary→binary conversion: ⿳ABC → ⿱A⿱BC,  ⿲ABC → ⿰A⿰BC
+            # Only applied when the result is shorter (i.e. real compression).
+            try:
+                TERNARY_MAP = {"⿳": "⿱", "⿲": "⿰"}
+
+                def _try_convert_ternary(node_str: str) -> str:
+                    nd = parse_node(node_str)
+                    if isinstance(nd, IDSComposite):
+                        new_ch = [_try_convert_ternary(_node_to_tree_str(c)) for c in nd.children]
+                        if nd.operator in TERNARY_MAP and len(new_ch) == 3:
+                            bin_op = TERNARY_MAP[nd.operator]
+                            inner = bin_op + new_ch[1] + new_ch[2]
+                            outer_str = bin_op + new_ch[0] + inner
+                            if _rev_idx_local:
+                                try:
+                                    outer_node = parse_node(outer_str)
+                                    outer_node = _compress_tree(outer_node, _rev_idx_local, 10)
+                                    outer_str = _node_to_tree_str(outer_node)
+                                except:
+                                    pass
+                            if len(outer_str) >= len(node_str):
+                                return node_str  # still no improvement
+                            return outer_str
+                        result = nd.operator
+                        if nd.bracket_param:
+                            result += f"[{nd.bracket_param}]"
+                        return result + "".join(new_ch)
+                    return node_str
+
+                new_tree = _try_convert_ternary(tree)
+                if new_tree != tree:
+                    tree = new_tree
+                    if ucv_mapping:
+                        tree = ucv.substitute_tree_str(tree, level=1)
+            except Exception:
+                pass
+
             col_pairs.append((tree, suf))
             all_trees.add(tree)
         ucv_pairs.append(col_pairs)
 
-    # Step 4: Merge suffixes
+    # Step 4: Cross-column suffix sharing for equivalent trees.
+    # Two trees in different columns are equivalent when one can be
+    # transformed into the other through cross-operator rebracketing
+    # (e.g. linear(A, enclosure(B,C)) = enclosure(linear(A,B), C)).
+    # When equivalent trees span multiple columns, share their suffixes.
+    if len(ucv_pairs) > 1:
+        try:
+            _db = _load_ids_db()
+            # Build list of binary composites across all columns
+            entries: list[tuple[int, int, str, IDSNode]] = []
+            for ci, col in enumerate(ucv_pairs):
+                for i, (tree, _) in enumerate(col):
+                    try:
+                        node = parse_node(tree)
+                        if isinstance(node, IDSComposite) and len(node.children) == 2:
+                            entries.append((ci, i, tree, node))
+                    except Exception:
+                        pass
+
+            # Check cross-operator equivalence between entries in different cols
+            eq_pairs: list[tuple[int, int, int, int]] = []  # (ci, ii, cj, ij)
+            for a in range(len(entries)):
+                ci, ii, ta, na = entries[a]
+                equivs_a = generate_equivalents(na, _db, cross_operator=True)
+                eq_set_a = {_node_to_tree_str(e) for e in equivs_a}
+                for b in range(a + 1, len(entries)):
+                    cj, ij, tb, _ = entries[b]
+                    if ci == cj:
+                        continue  # same column, no cross-sharing needed
+                    if tb in eq_set_a:
+                        eq_pairs.append((ci, ii, cj, ij))
+
+            if eq_pairs:
+                # Collect all unique columns involved
+                cols_involved = set()
+                for ci, ii, cj, ij in eq_pairs:
+                    cols_involved.add(ci)
+                    cols_involved.add(cj)
+                # Collect ALL suffixes from involved columns
+                all_sufs: set[str] = set()
+                for ci in cols_involved:
+                    for t, s in ucv_pairs[ci]:
+                        all_sufs.add(s)
+                if len(all_sufs) > 1:
+                    combined = ",".join(sorted(all_sufs))
+                    for ci in cols_involved:
+                        for i in range(len(ucv_pairs[ci])):
+                            ucv_pairs[ci][i] = (ucv_pairs[ci][i][0], combined)
+        except Exception:
+            pass
     char_total_unique_trees = len(all_trees)
     columns: list[str] = []
     for col_pairs in ucv_pairs:
@@ -312,16 +452,17 @@ def _build_rev_index(db: IDSDB) -> dict[str, str]:
         return _rev_idx_cache[cache_key]
     idx = {}
     for key in db.keys():
-        # Only use base-form (key ends with * or .) and context-free entries.
-        # Variant-specific decompositions (suffixes like T, J, q0043, y2002)
-        # are not suitable for general compression.
-        if not (key.endswith("*") or key.endswith(".")):
-            continue
         for expr in db.get(key) or []:
             if expr.context:
                 continue
             ts = _node_to_tree_str(expr.node)
+            # Prefer base-form keys (* or .), but accept any key if no
+            # base-form exists.  Variant entries like 𠉌J → ⿰亻䏍 are
+            # still useful for compression.
             if ts not in idx:
+                idx[ts] = key
+            elif key.endswith("*") or key.endswith("."):
+                # Override with base-form if available
                 idx[ts] = key
     _rev_idx_cache[cache_key] = idx
     return idx
@@ -372,6 +513,16 @@ def _compress_tree(node: IDSNode, rev_idx: dict[str, str], depth: int = 3) -> ID
         cs = _node_to_tree_str(cur)
         if cs in rev_idx:
             return IDSLeaf(rev_idx[cs][0])
+        # Try UCV-normalized lookup: apply UCV to the tree string and
+        # check again.  This handles cases like 糹→糸 where the raw
+        # rebracketed form differs from the DB form by a UCV mapping.
+        try:
+            ucv = _load_ucv_rules()
+            cs_ucv = ucv.substitute_tree_str(cs, level=1)
+            if cs_ucv != cs and cs_ucv in rev_idx:
+                return IDSLeaf(rev_idx[cs_ucv][0])
+        except Exception:
+            pass
         return cur
     return node
 
@@ -415,17 +566,86 @@ def _rebracket_3(
     return results
 
 
-def try_rebracket(node: IDSComposite, db: IDSDB) -> list[IDSNode]:
-    """Try associative rebracketing.
+# Cross-operator rebracketing sets.
+# Discovered pattern: op_linear(A, op_enclosure(B,C)) = op_enclosure(op_linear(A,B), C)
+LINEAR_OPS = frozenset("⿰⿱")  # left-right, top-bottom
+ENCLOSURE_OPS = frozenset("⿸⿹⿺⿷⿵⿻")  # enclosure / overlay
 
-    For a binary composite where one leaf resolves to another binary
-    composite (character-level only), try regrouping the 3 atoms.
+
+def _cross_rebracket_3(
+    atoms: list[str],
+    rev_idx: dict[str, str],
+    outer_op: str,
+    inner_op: str,
+    new_outer_op: str,
+    new_inner_op: str,
+    bracket_param: str = "",
+) -> list[IDSNode]:
+    """Cross-operator rebracketing of 3 atoms.
+
+    The known valid pattern from the data is:
+        linear(A, enclosure(B,C)) = enclosure(linear(A,B), C)
+
+    When processing linear(A, enclosure(B,C)) we generate Form 1:
+        enclosure(linear(A,B), C)
+    When processing enclosure(linear(A,B), C) we generate Form 2:
+        linear(A, enclosure(B,C))
+    """
+    if len(atoms) != 3:
+        return []
+    results = []
+    tried: set[str] = set()
+
+    def _compress_deep(node: IDSNode) -> IDSNode:
+        return _compress_tree(node, rev_idx, 10)
+
+    # Determine which form is the "swap" form based on original structure.
+    # If outer_op was LINEAR and inner_op was ENCLOSURE, the swap puts
+    # enclosure outside: enclosure(linear(A,B), C) → Form 1
+    # If outer_op was ENCLOSURE and inner_op was LINEAR, the swap puts
+    # linear outside: linear(A, enclosure(B,C)) → Form 2
+    if outer_op in LINEAR_OPS and inner_op in ENCLOSURE_OPS:
+        # Original: linear(A, enclosure(B,C))
+        # Swap → enclosure(linear(A,B), C) — Form 1
+        inner_raw = IDSComposite(new_inner_op, (IDSLeaf(atoms[0]), IDSLeaf(atoms[1])))
+        inner = _compress_deep(inner_raw)
+        outer = IDSComposite(new_outer_op, (inner, IDSLeaf(atoms[2])), bracket_param=bracket_param)
+        cs = _node_to_tree_str(outer)
+        us_raw = new_outer_op + new_inner_op + atoms[0] + atoms[1] + atoms[2]
+        if cs not in tried and cs != us_raw and len(cs) > 1:
+            tried.add(cs)
+            results.append(outer)
+    else:
+        # Original: enclosure(linear(A,B), C)
+        # Swap → linear(A, enclosure(B,C)) — Form 2
+        inner_raw = IDSComposite(new_inner_op, (IDSLeaf(atoms[1]), IDSLeaf(atoms[2])))
+        inner = _compress_deep(inner_raw)
+        outer = IDSComposite(new_outer_op, (IDSLeaf(atoms[0]), inner), bracket_param=bracket_param)
+        cs = _node_to_tree_str(outer)
+        us_raw = new_outer_op + atoms[0] + new_inner_op + atoms[1] + atoms[2]
+        if cs not in tried and cs != us_raw and len(cs) > 1:
+            tried.add(cs)
+            results.append(outer)
+
+    return results
+
+
+def try_rebracket(node: IDSComposite, db: IDSDB, *, cross_operator: bool = False) -> list[IDSNode]:
+    """Try associative and cross-operator rebracketing.
+
+    Two forms:
+    1. Same-operator:  op(op(A,B), C) = op(A, op(B,C))
+    2. Cross-operator: linear(A, enclosure(B,C)) = enclosure(linear(A,B), C)
+
+    *cross_operator* — also generate cross-operator alternatives.
+                           Used for equivalence detection, not form generation.
     """
     if len(node.children) != 2:
         return []
     rev_idx = _build_rev_index(db)
     results = []
     seen: set[str] = set()
+    node_op = node.operator
 
     for ci in (0, 1):
         child = node.children[ci]
@@ -436,25 +656,50 @@ def try_rebracket(node: IDSComposite, db: IDSDB) -> list[IDSNode]:
             continue
         if not isinstance(cr, IDSComposite) or len(cr.children) != 2:
             continue
-        if not _is_char_level(cr):
-            continue
 
-        # Only rebracket when parent and child use the SAME operator.
-        # Different operators (e.g. ⿱ outside, ⿰ inside) describe
-        # different spatial relationships and are NOT equivalent:
-        #   ⿱(⿰AB)C ≠ ⿱A(⿰BC)
-        node_op = node.operator
         child_op = cr.operator
-        if node_op != child_op:
+        if node_op == child_op and not _is_char_level(cr):
             continue
 
         nc = list(node.children)
         nc[ci] = cr
         resolved = IDSComposite(node_op, tuple(nc), bracket_param=node.bracket_param)
         atoms = _collect_leaves(resolved)
-        if len(atoms) == 3 and all(ord(a) > 0x2E80 for a in atoms):
-            inner_op = child_op
-            for alt in _rebracket_3(atoms, rev_idx, node_op, inner_op, bracket_param=node.bracket_param):
+        if len(atoms) != 3 or not all(ord(a) > 0x2E80 for a in atoms):
+            continue
+
+        if node_op == child_op:
+            for alt in _rebracket_3(
+                atoms, rev_idx, node_op, child_op, bracket_param=node.bracket_param
+            ):
+                s = _node_to_tree_str(alt)
+                if s not in seen:
+                    seen.add(s)
+                    results.append(alt)
+        elif cross_operator and node_op in LINEAR_OPS and child_op in ENCLOSURE_OPS:
+            for alt in _cross_rebracket_3(
+                atoms,
+                rev_idx,
+                outer_op=node_op,
+                inner_op=child_op,
+                new_outer_op=child_op,
+                new_inner_op=node_op,
+                bracket_param=node.bracket_param,
+            ):
+                s = _node_to_tree_str(alt)
+                if s not in seen:
+                    seen.add(s)
+                    results.append(alt)
+        elif cross_operator and node_op in ENCLOSURE_OPS and child_op in LINEAR_OPS:
+            for alt in _cross_rebracket_3(
+                atoms,
+                rev_idx,
+                outer_op=node_op,
+                inner_op=child_op,
+                new_outer_op=child_op,
+                new_inner_op=node_op,
+                bracket_param=node.bracket_param,
+            ):
                 s = _node_to_tree_str(alt)
                 if s not in seen:
                     seen.add(s)
@@ -462,11 +707,16 @@ def try_rebracket(node: IDSComposite, db: IDSDB) -> list[IDSNode]:
     return results
 
 
-def generate_equivalents(node: IDSNode, db: IDSDB, max_results: int = 0) -> list[IDSNode]:
+def generate_equivalents(
+    node: IDSNode, db: IDSDB, max_results: int = 0, *, cross_operator: bool = False
+) -> list[IDSNode]:
     """Generate IDS-equivalent alternative decompositions.
 
     Only associative rebracketing is used (side swap and operator swap
     are disabled — too many false positives).
+
+    *cross_operator* — also generate cross-operator alternatives
+                       (linear/enclosure swapping).
     """
     results: list[IDSNode] = []
     seen: set[str] = set()
@@ -481,7 +731,7 @@ def generate_equivalents(node: IDSNode, db: IDSDB, max_results: int = 0) -> list
         return True
 
     if isinstance(node, IDSComposite):
-        for a in try_rebracket(node, db):
+        for a in try_rebracket(node, db, cross_operator=cross_operator):
             if add(a) and max_results and len(results) >= max_results:
                 return results
     return results
@@ -502,7 +752,9 @@ def _load_ids_db() -> IDSDB:
     return _ids_db
 
 
-def _apply_rebracketing(pairs: list[list[tuple[str, str, bool]]], char: str) -> list[list[tuple[str, str]]]:
+def _apply_rebracketing(
+    pairs: list[list[tuple[str, str, bool]]], char: str
+) -> list[list[tuple[str, str]]]:
     """Generate rebracketed alternatives from RAW stripped trees.
 
     Returns the original columns plus an extra column with rebracketed
@@ -512,6 +764,14 @@ def _apply_rebracketing(pairs: list[list[tuple[str, str, bool]]], char: str) -> 
         from .parser import parse_node
 
         _db = _load_ids_db()
+
+        # Build a map of all suffixes per stripped tree (across ALL expressions).
+        # Even expressions with has_var=True contribute their suffixes, because
+        # the stripped tree is the same and rebracketing operates on the stripped form.
+        suffix_map: dict[str, set[str]] = {}
+        for col in pairs:
+            for tree, suf, _ in col:
+                suffix_map.setdefault(tree, set()).add(suf)
 
         # Collect all existing trees
         existing: set[str] = set()
@@ -536,7 +796,11 @@ def _apply_rebracketing(pairs: list[list[tuple[str, str, bool]]], char: str) -> 
                         eq_tree = _node_to_tree_str(eq)
                         if eq_tree not in existing:
                             existing.add(eq_tree)
-                            extra_col.append((eq_tree, suf))
+                            # Propagate ALL suffixes from the original tree,
+                            # not just the current expression's suffix.
+                            all_suffixes = suffix_map.get(tree, {suf})
+                            for s in all_suffixes:
+                                extra_col.append((eq_tree, s))
                             if len(extra_col) >= 5:
                                 break
                 except Exception:

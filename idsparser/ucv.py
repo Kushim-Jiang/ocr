@@ -210,9 +210,18 @@ class UCVRules:
 
         data = json.loads(path.read_text("utf-8"))
         for level in (1, 2):
-            for variant, canonical in data.get(str(level), {}).items():
-                if isinstance(canonical, str) and canonical:
-                    self._maps[level][variant] = canonical
+            for key, val in data.get(str(level), {}).items():
+                if not isinstance(val, str) or not val:
+                    continue
+                if ":" in key:
+                    # New compact format: "canonical:target": "variant_characters"
+                    canonical_part, target = key.split(":", 1)
+                    for variant_char in val:
+                        if variant_char not in self._maps[level]:
+                            self._maps[level][variant_char] = canonical_part
+                else:
+                    # Legacy simple format: "variant": "canonical"
+                    self._maps[level][key] = val
 
     def _build_fallback_maps(self) -> None:
         """Build simple substitution maps directly from the UCV XML groups.
