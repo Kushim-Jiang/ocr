@@ -1,0 +1,2231 @@
+{
+  "1": {
+    "3": { "components": ["耒"], "disunified": [] },
+    "4": { "components": ["⿱宀丯", "⿱宀丰", "⿱宀龶"], "disunified": [] },
+    "4a": { "components": ["害", "𡧱"], "disunified": [] },
+    "5": { "components": ["丰", "丯", "龶"], "disunified": [] },
+    "5b": { "components": ["契", "𢍆", "𢍠", "𭑕", "𭚘"], "disunified": [] },
+    "6": { "components": ["丰"], "disunified": [["𠕛", "𠱬"]] },
+    "7": { "components": ["戶", "户", "戸"], "disunified": [] },
+    "8a": { "components": ["烕", "⿵戊天"], "disunified": [] },
+    "9": { "components": ["兼"], "disunified": [] },
+    "11": { "components": ["敎", "教"], "disunified": [] },
+    "13": {
+      "components": ["卬", "卭"],
+      "disunified": [
+        ["卬", "卭"],
+        ["䒢", "𦭎"],
+        ["䭹", "𩢞"],
+        ["𩾱", "𪀃"]
+      ]
+    },
+    "15": { "components": ["歲", "歳"], "disunified": [] },
+    "17a": { "components": ["參", "㕘"], "disunified": [] },
+    "18": { "components": ["屯"], "disunified": [] },
+    "19": { "components": ["反"], "disunified": [] },
+    "20": { "components": ["𱼀"], "disunified": [] },
+    "21": { "components": ["月", "𱼀"], "disunified": [] },
+    "21a": { "components": ["⿱髟⿰彡⬚", "⿱髟⿰氵⬚"], "disunified": [] },
+    "22": {
+      "components": ["丷", "八"],
+      "disunified": [
+        ["丷", "八"],
+        ["𠔅", "𡰤"]
+      ]
+    },
+    "23": {
+      "components": ["䒑", "⿱八一"],
+      "disunified": [
+        ["位", "𠇸"],
+        ["兮", "𠔃"],
+        ["䆥", "𡩙"],
+        ["𧿝", "𧿪"]
+      ]
+    },
+    "24": { "components": ["半"], "disunified": [] },
+    "25": { "components": ["平"], "disunified": [] },
+    "26": {
+      "components": ["龹", "𠔉"],
+      "disunified": [
+        ["龹", "𠔉"],
+        ["𠈖", "𠈫"]
+      ]
+    },
+    "27": { "components": ["兌", "兑", "兊"], "disunified": [] },
+    "27a": {
+      "components": ["叜"],
+      "disunified": [
+        ["䤇", "𨡻"],
+        ["䤹", "𨨿"],
+        ["𠊯", "𠋢"],
+        ["𠝠", "𠝬"],
+        ["𣮯", "𣮸"],
+        ["𥈃", "𥈟"],
+        ["𥔉", "𥔑"]
+      ]
+    },
+    "28": { "components": ["𡭔", "⺌"], "disunified": [["当", "𢑐"]] },
+    "30": { "components": ["率"], "disunified": [] },
+    "32": {
+      "components": ["眔", "𥄳"],
+      "disunified": [
+        ["瘝", "𤸄"],
+        ["眔", "𥄳"],
+        ["鰥", "𩹌"],
+        ["𦾽", "𦿚"]
+      ]
+    },
+    "32a": { "components": ["水", "氺"], "disunified": [] },
+    "33": { "components": ["羽"], "disunified": [] },
+    "34": { "components": ["翟"], "disunified": [] },
+    "35": { "components": ["弱"], "disunified": [] },
+    "36": { "components": ["爫"], "disunified": [] },
+    "38": { "components": ["半"], "disunified": [] },
+    "39": { "components": ["卯", ""], "disunified": [] },
+    "40": { "components": ["非"], "disunified": [] },
+    "41": { "components": ["凢", "凣"], "disunified": [] },
+    "42": { "components": ["处"], "disunified": [] },
+    "43": { "components": ["卧", "臥"], "disunified": [["卧", "臥"]] },
+    "44": { "components": ["勺"], "disunified": [] },
+    "45": { "components": ["卜", "⺊"], "disunified": [] },
+    "46": { "components": ["糸", "糹"], "disunified": [["糸", "糹"]] },
+    "48": { "components": ["勻", "匀"], "disunified": [] },
+    "50": { "components": ["蔑"], "disunified": [] },
+    "51": { "components": ["盇", "𥁋"], "disunified": [["盇", "𥁋"]] },
+    "51b": { "components": ["血"], "disunified": [] },
+    "52": { "components": ["氐"], "disunified": [] },
+    "54": { "components": ["凡", "凢"], "disunified": [] },
+    "57": { "components": ["巩"], "disunified": [] },
+    "58": { "components": [""], "disunified": [] },
+    "60": { "components": ["", "水", "尿"], "disunified": [] },
+    "61": { "components": ["永"], "disunified": [] },
+    "62": { "components": ["亠"], "disunified": [] },
+    "63": { "components": ["广"], "disunified": [] },
+    "65": { "components": ["龍"], "disunified": [] },
+    "66": { "components": ["丹"], "disunified": [] },
+    "67": { "components": ["与"], "disunified": [] },
+    "68": { "components": ["甫", "⿺𤰔丶"], "disunified": [] },
+    "69": { "components": ["甬", "⿱龴田"], "disunified": [] },
+    "69b": { "components": ["勇", "⿱⺈男", "⿱刀男"], "disunified": [] },
+    "70": { "components": ["吿", "告", "⿱𠂒龴"], "disunified": [] },
+    "70b": { "components": ["呆", "𣎼"], "disunified": [] },
+    "71": { "components": ["唐"], "disunified": [] },
+    "73": { "components": ["周"], "disunified": [] },
+    "74": {
+      "components": ["畀", "𢌿"],
+      "disunified": [
+        ["畀", "𢌿"],
+        ["㑭", "𠉶"],
+        ["𡌸", "𡌹"],
+        ["𢍚", "𤱿"],
+        ["𢮅", "𢮧"]
+      ]
+    },
+    "75": { "components": ["冉"], "disunified": [] },
+    "76": { "components": ["冓"], "disunified": [] },
+    "77": { "components": ["舍", "舎"], "disunified": [["舍", "舎"]] },
+    "78": { "components": ["", "𭃂"], "disunified": [] },
+    "82": { "components": ["", "𰀂", "𰀄"], "disunified": [] },
+    "85": { "components": ["坙", "巠"], "disunified": [] },
+    "86": { "components": ["㴳"], "disunified": [] },
+    "91": { "components": ["角"], "disunified": [["𣁀", "𧥙"]] },
+    "93b": { "components": ["雩", "𩁹"], "disunified": [] },
+    "95": { "components": ["画"], "disunified": [] },
+    "97": { "components": ["电", ""], "disunified": [] },
+    "98": {
+      "components": ["臿", "𢆍", "𦥛"],
+      "disunified": [
+        ["歃", "㰱"],
+        ["臿", "𢆍", "𦥛"],
+        ["䮢", "𩣙"],
+        ["𠜕", "𠝞"],
+        ["𤿪", "𥀈"]
+      ]
+    },
+    "100": { "components": ["羊", "𦍌"], "disunified": [["羊", "𦍌"]] },
+    "101": { "components": ["善"], "disunified": [] },
+    "102": { "components": ["聿", ""], "disunified": [] },
+    "103": { "components": ["丑", "丒"], "disunified": [] },
+    "104": { "components": ["丸"], "disunified": [["执", "𢩾"]] },
+    "105": { "components": ["耳"], "disunified": [] },
+    "106": { "components": ["刃", "刄"], "disunified": [["釰", "釼"]] },
+    "107": { "components": ["匆"], "disunified": [] },
+    "108": {
+      "components": ["爽", "𡙁"],
+      "disunified": [
+        ["爽", "𡙁"],
+        ["𠓵", "𠓷"]
+      ]
+    },
+    "109": { "components": ["⿻巾㸚", "⿻巾𠈌", ""], "disunified": [] },
+    "109b": { "components": ["廷", "𢌜"], "disunified": [] },
+    "109d": { "components": ["𧵩", "⿱𠆴貝", "責", "⿱束貝"], "disunified": [] },
+    "109f": { "components": ["𨑲", "迋"], "disunified": [] },
+    "110": { "components": ["具"], "disunified": [] },
+    "111": { "components": ["直", "⿱𥃭心"], "disunified": [] },
+    "112": { "components": ["眞", "真"], "disunified": [["窴", "𥧑"]] },
+    "113": { "components": ["県"], "disunified": [] },
+    "115": { "components": ["查", "査"], "disunified": [] },
+    "116": { "components": ["亶", "⿱㐭且", "𮧊", "⿱面旦"], "disunified": [] },
+    "117": { "components": ["尢", "𡯁"], "disunified": [] },
+    "124": { "components": ["䙴"], "disunified": [] },
+    "125": {
+      "components": ["𠬝", "㞋"],
+      "disunified": [
+        ["㞋", "𠬝"],
+        ["𤵓", "𤵧"],
+        ["𨋁", "𨋚"]
+      ]
+    },
+    "128": { "components": ["㠯"], "disunified": [] },
+    "130": { "components": ["𠄢"], "disunified": [] },
+    "132b": { "components": ["寕", "𡨴"], "disunified": [] },
+    "133": { "components": ["产", "⿱文厂"], "disunified": [] },
+    "133a": { "components": ["彦", "⿸产𡿨"], "disunified": [] },
+    "134": { "components": ["鬲"], "disunified": [["𦦝", "𦦧"]] },
+    "136": { "components": ["甚"], "disunified": [] },
+    "137": { "components": ["灰"], "disunified": [["𤉺", "𤊮"]] },
+    "138": { "components": ["禸"], "disunified": [] },
+    "139": { "components": ["禸"], "disunified": [] },
+    "139b": { "components": ["菴", "𤲅"], "disunified": [] },
+    "142": { "components": ["巨"], "disunified": [] },
+    "144": { "components": ["丗", "𠀍"], "disunified": [["丗", "𠀍"]] },
+    "145": { "components": ["寧"], "disunified": [] },
+    "148": { "components": ["內", "内"], "disunified": [] },
+    "149": {
+      "components": ["刀", "𠂊", "⺈", "勹"],
+      "disunified": [
+        ["刀", "𠂊"],
+        ["召", "𠮥"],
+        ["𡴲", "𡴻"],
+        ["𥄘", "𥄟"]
+      ]
+    },
+    "151": { "components": ["北"], "disunified": [] },
+    "151a": { "components": ["農", "𭆒"], "disunified": [] },
+    "151b": { "components": ["⿱亠子", "⿱𠂉子"], "disunified": [] },
+    "151c": { "components": ["乞", "𠧒"], "disunified": [] },
+    "151d": { "components": ["哀", "𭈆", "⿳𠂉口𧘇"], "disunified": [] },
+    "153": {
+      "components": ["兹", "玆", "茲"],
+      "disunified": [
+        ["兹", "玆", "茲"],
+        ["磁", "𥔵"],
+        ["𡙛", "𡙠"]
+      ]
+    },
+    "155": { "components": ["華"], "disunified": [] },
+    "156": { "components": ["垂"], "disunified": [] },
+    "157": { "components": ["異"], "disunified": [] },
+    "158": { "components": ["畢", "𭺾"], "disunified": [] },
+    "160": {
+      "components": ["龜"],
+      "disunified": [
+        ["䶯", "𡤞"],
+        ["𤒅", "𪚱"]
+      ]
+    },
+    "161": { "components": ["𠁁", "𬻞", "𠨣"], "disunified": [] },
+    "165": { "components": ["煕", "𤋮"], "disunified": [["煕", "𤋮"]] },
+    "166": { "components": ["凞"], "disunified": [] },
+    "167": { "components": ["𠘑"], "disunified": [] },
+    "169": { "components": ["𦥔"], "disunified": [] },
+    "170": { "components": ["叟", "⿱申又"], "disunified": [] },
+    "171": {
+      "components": ["电", ""],
+      "disunified": [
+        ["電", "𩃓"],
+        ["𠀻", "𠒞"],
+        ["𥥗", "𥦣"],
+        ["𩄱", "𩆇"]
+      ]
+    },
+    "172": {
+      "components": ["奄", "𡘹"],
+      "disunified": [
+        ["奄", "𡘹"],
+        ["淹", "𣼜"],
+        ["腌", "𦟩"],
+        ["䁆", "𥉱"]
+      ]
+    },
+    "173": {
+      "components": ["臾", "㬰", ""],
+      "disunified": [
+        ["斔", "螤"],
+        ["臾", "㬰"],
+        ["𥑷", "𥔢"],
+        ["𧊠", "𧍳"],
+        ["𪀙", "𪃪"],
+        ["䶾", "𣢧"]
+      ]
+    },
+    "173a": { "components": ["寅", "𡩟"], "disunified": [] },
+    "174": {
+      "components": ["巢"],
+      "disunified": [
+        ["剿", "𠟾"],
+        ["勦", "𠢶"],
+        ["薻", "𧃡"],
+        ["轈", "𨏋"],
+        ["䜈", "𧭄"],
+        ["𠞰", "𠟿"]
+      ]
+    },
+    "175": { "components": ["寛", "寬"], "disunified": [] },
+    "176": {
+      "components": ["冊", "册", "𠕁"],
+      "disunified": [
+        ["𠂥", "𠂨"],
+        ["𣆑", "𣌧"],
+        ["𦙱", "𦙽"]
+      ]
+    },
+    "177": { "components": ["𠕋"], "disunified": [["𠛹", "𠜂"]] },
+    "178": { "components": ["丽"], "disunified": [] },
+    "179": { "components": ["廾"], "disunified": [["𥫠", "𥫲"]] },
+    "181": {
+      "components": ["并", "幷"],
+      "disunified": [
+        ["偋", "𠌸"],
+        ["剏", "𠝵"],
+        ["𠆕", "𢆣"],
+        ["𥰅", "𥲂"],
+        ["𧩱", "𧫮"]
+      ]
+    },
+    "183": { "components": ["毎", "每"], "disunified": [] },
+    "184": { "components": ["黑", "黒"], "disunified": [] },
+    "185": {
+      "components": ["熏", "𤋱"],
+      "disunified": [
+        ["熏", "𤋱"],
+        ["爋", "𤑛"]
+      ]
+    },
+    "188": {
+      "components": ["會", "㑹", "⿳亼田日"],
+      "disunified": [
+        ["會", "㑹"],
+        ["繪", "𦅩"]
+      ]
+    },
+    "189": { "components": ["免"], "disunified": [] },
+    "190": { "components": ["卑"], "disunified": [] },
+    "191": { "components": ["⺶", ""], "disunified": [] },
+    "193": { "components": ["𠫓", "⿱亠厶"], "disunified": [] },
+    "195": { "components": ["瓜"], "disunified": [] },
+    "196": { "components": ["丩"], "disunified": [] },
+    "200": { "components": ["叀", ""], "disunified": [["𢮛", "𢮨"]] },
+    "201": {
+      "components": ["主", "龶"],
+      "disunified": [
+        ["主", "龶"],
+        ["𧉉", "𧉶"]
+      ]
+    },
+    "202": {
+      "components": ["敖"],
+      "disunified": [
+        ["厫", "𠪭"],
+        ["㥿", "𢢡"],
+        ["摮", "𢶗"],
+        ["滶", "𣿗"],
+        ["熬", "𤏺"],
+        ["獒", "𤢝"],
+        ["聱", "𦗷"],
+        ["蔜", "𦽠"],
+        ["贅", "𧸟"],
+        ["遨", "𨗯"],
+        ["䦋", "𨲶"],
+        ["鰲", "𩼡"],
+        ["䵅", "𪍾"],
+        ["鼇", "𪓾"]
+      ]
+    },
+    "202a": { "components": ["𧹘"], "disunified": [] },
+    "204": { "components": ["成"], "disunified": [] },
+    "205": { "components": ["及"], "disunified": [] },
+    "206": { "components": ["止", ""], "disunified": [] },
+    "207": { "components": ["", "𠂛"], "disunified": [] },
+    "208": { "components": ["堽"], "disunified": [] },
+    "210": { "components": ["㐄"], "disunified": [] },
+    "211": { "components": ["牙"], "disunified": [] },
+    "212": { "components": ["旡"], "disunified": [] },
+    "213": { "components": ["兓", "兟"], "disunified": [] },
+    "215": { "components": ["今", "𫝆"], "disunified": [["今", "𫝆"]] },
+    "216": { "components": ["", "⿱乛耳"], "disunified": [] },
+    "217": { "components": ["𠃬", ""], "disunified": [["𥙸", "𥛈"]] },
+    "218": {
+      "components": ["𢏚", ""],
+      "disunified": [
+        ["𢄛", "𢅂"],
+        ["𤛒", "𤛴"],
+        ["𦒛", "𦒞"],
+        ["𦒫", "𦒯"],
+        ["𦓃", "𦓆"],
+        ["𨢫", "𨣊"]
+      ]
+    },
+    "219": { "components": ["冫", "⺀"], "disunified": [] },
+    "223": { "components": ["穴"], "disunified": [] },
+    "225": { "components": ["垔"], "disunified": [] },
+    "226": { "components": ["楞"], "disunified": [] },
+    "231": { "components": ["亇"], "disunified": [] },
+    "232": {
+      "components": ["尓", "尔", "尒"],
+      "disunified": [
+        ["𣍨", "𦙳"],
+        ["𧦽", "𧧂"],
+        ["𤱏", "𬏂"]
+      ]
+    },
+    "232a": { "components": ["幾", "㡬"], "disunified": [] },
+    "232b": { "components": ["泡", "⿰氵⿱𠂉巳"], "disunified": [] },
+    "232c": { "components": ["垂", "𡸁"], "disunified": [] },
+    "232d": { "components": ["虎", "⿸虍人"], "disunified": [] },
+    "232e": { "components": ["朵", "朶"], "disunified": [] },
+    "232i": { "components": ["婬"], "disunified": [] },
+    "233": { "components": ["木", "朩"], "disunified": [["木", "朩"]] },
+    "234": { "components": ["𠂢", "𧘇"], "disunified": [] },
+    "235": { "components": ["乂"], "disunified": [] },
+    "236": { "components": ["八"], "disunified": [] },
+    "237": { "components": ["入"], "disunified": [] },
+    "238": { "components": ["网", "𦉳"], "disunified": [["网", "𦉳"]] },
+    "241": { "components": ["者"], "disunified": [] },
+    "242": {
+      "components": ["杀", "𣏂"],
+      "disunified": [
+        ["杀", "𣏂"],
+        ["𨐖", "𨐘"],
+        ["𨦅", "𨦾"],
+        ["𩲺", "𩳘"],
+        ["𩳃", "𩳙"]
+      ]
+    },
+    "244": {
+      "components": ["莧", "萈"],
+      "disunified": [
+        ["莧", "萈"],
+        ["𦎽", "𦏊"]
+      ]
+    },
+    "245": { "components": ["辶"], "disunified": [] },
+    "248": { "components": ["丈", "𠀋"], "disunified": [["丈", "𠀋"]] },
+    "251": { "components": ["单", "単"], "disunified": [["戦", "𢧐"]] },
+    "254": {
+      "components": ["曳", "曵"],
+      "disunified": [
+        ["曳", "曵"],
+        ["𢘽", "𢚕"],
+        ["𤤺", "𤥟"]
+      ]
+    },
+    "256c": { "components": ["戾", "戻", "𭠅"], "disunified": [] },
+    "258": { "components": ["筑", "𥬑"], "disunified": [["筑", "𥬑"]] },
+    "260": { "components": ["𢛳", "⿳十罒心"], "disunified": [["聴", "𦗟"]] },
+    "261": { "components": ["徴", "徵"], "disunified": [] },
+    "262": { "components": ["微"], "disunified": [] },
+    "263": {
+      "components": ["𡵂", "𡵉", "⿳", "", "一", "几", "⿳", "", "一", "几"],
+      "disunified": [
+        ["𡵂", "𡵉"],
+        ["𢼸", "𣁋"]
+      ]
+    },
+    "264": { "components": ["隆", "𨺓"], "disunified": [["隆", "𨺓"]] },
+    "265": {
+      "components": ["壳"],
+      "disunified": [
+        ["𣒆", "𣓘"],
+        ["𪅏", "𪆪"]
+      ]
+    },
+    "266": { "components": ["𥞤", "⿳士冖禾", "⿱士𠖀"], "disunified": [["濲", "瀔"]] },
+    "267": { "components": ["寜", "寧"], "disunified": [] },
+    "268": {
+      "components": ["", ""],
+      "disunified": [
+        ["潟", "澙"],
+        ["獡", "𤡯"]
+      ]
+    },
+    "271": { "components": ["鳯", "鳳"], "disunified": [] },
+    "272": {
+      "components": ["皐", "臯", "⿱白干", "⿱白丰"],
+      "disunified": [
+        ["嘷", "噑"],
+        ["暭", "曍"],
+        ["槹", "橰"],
+        ["獋", "獔"],
+        ["皐", "臯"]
+      ]
+    },
+    "274": {
+      "components": ["戋", "㦮"],
+      "disunified": [
+        ["戋", "㦮"],
+        ["栈", "桟"],
+        ["笺", "䇳"]
+      ]
+    },
+    "275": {
+      "components": ["蚩", "𧈪", "⿱山虫"],
+      "disunified": [
+        ["蚩", "𧈪"],
+        ["𨔢", "𨖀"]
+      ]
+    },
+    "276": {
+      "components": ["堇", "⿱廿⿻口土"],
+      "disunified": [
+        ["斳", "𣂷"],
+        ["騹", "𩥕"],
+        ["𡅤", "𡅸"]
+      ]
+    },
+    "277": { "components": ["宐"], "disunified": [] },
+    "278": { "components": ["㬅", "𭦟"], "disunified": [["㬅", "𭦟"]] },
+    "279": {
+      "components": ["焭", "煢"],
+      "disunified": [
+        ["橩", "𣜧"],
+        ["㒌", "𠎽"],
+        ["𦺺", "𦽓"]
+      ]
+    },
+    "280": { "components": ["底", "㡳"], "disunified": [["底", "㡳"]] },
+    "281": { "components": ["奥", "奧"], "disunified": [] },
+    "282": { "components": ["粤", "粵"], "disunified": [] },
+    "284": {
+      "components": ["𡭴", "𡭽", "𡮂"],
+      "disunified": [
+        ["虩", "𧈅"],
+        ["隙", "𨻶"],
+        ["𡄼", "𡅗"],
+        ["𡭴", "𡭽", "𡮂"],
+        ["𧎾", "𧐑"],
+        ["𧯈", "𧯊"]
+      ]
+    },
+    "285": { "components": ["篡", "簒"], "disunified": [] },
+    "286": { "components": ["吕", "呂"], "disunified": [] },
+    "287": {
+      "components": ["卑", "𤰞"],
+      "disunified": [
+        ["俾", "𠈷"],
+        ["卑", "𤰞"],
+        ["捭", "𢬽"],
+        ["渒", "𣴪"],
+        ["脾", "𦜉"],
+        ["𠩲", "𠩶"]
+      ]
+    },
+    "288": {
+      "components": ["虽", "𧈧"],
+      "disunified": [
+        ["虽", "𧈧"],
+        ["雖", "𨿽"]
+      ]
+    },
+    "289": {
+      "components": ["肙", "䏍"],
+      "disunified": [
+        ["姢", "娟"],
+        ["涓", "㳙"],
+        ["琄", "㻆"],
+        ["駽", "𩢺"],
+        ["鵑", "䳌"],
+        ["㯞", "𣚓"],
+        ["䧎", "𨹆"],
+        ["𢛋", "𢞈"],
+        ["𦊰", "𦋀"],
+        ["𦮌", "𦮻"]
+      ]
+    },
+    "290": { "components": ["兖", "兗"], "disunified": [] },
+    "291": {
+      "components": ["衮", "袞"],
+      "disunified": [
+        ["磙", "𥕦"],
+        ["蓘", "蔉"],
+        ["𨍽", "𨎊"]
+      ]
+    },
+    "293": {
+      "components": ["", "⿱口𧘇", "⿱厶𧘇"],
+      "disunified": [
+        ["袁", "𡋡", "𡊮"],
+        ["逺", "遠"]
+      ]
+    },
+    "294": {
+      "components": ["厤", "𠩵"],
+      "disunified": [
+        ["厤", "𠩵"],
+        ["厯", "𠪱"],
+        ["暦", "曆"],
+        ["歴", "歷"],
+        ["瀝", "𤁋"],
+        ["𠪠", "𦠓"],
+        ["𠪾", "𢟍"]
+      ]
+    },
+    "295": {
+      "components": ["缶", "𠙻"],
+      "disunified": [
+        ["愮", "𢝾"],
+        ["缶", "𠙻"],
+        ["𠙄", "𠙈"]
+      ]
+    },
+    "296": {
+      "components": ["羕", "𣴎"],
+      "disunified": [
+        ["漾", "𣻌"],
+        ["羕", "𣴎"]
+      ]
+    },
+    "297": {
+      "components": ["羡", "羨"],
+      "disunified": [
+        ["羡", "羨"],
+        ["𦅗", "𦆀"]
+      ]
+    },
+    "298": { "components": ["盗", "盜"], "disunified": [["盗", "盜"]] },
+    "298b": { "components": ["㿜"], "disunified": [] },
+    "298c": { "components": ["印"], "disunified": [] },
+    "298d": { "components": ["玄", "𤣥"], "disunified": [] },
+    "298e": { "components": ["力", "𠠲"], "disunified": [] },
+    "298f": { "components": ["", "⿱𠂉天", "⿱𠂉夫"], "disunified": [["族", "𪯶"]] },
+    "298g": { "components": ["僕", "⿰彳菐"], "disunified": [] },
+    "298h": { "components": ["條", "𭛹"], "disunified": [] },
+    "298i": { "components": ["決", "决"], "disunified": [] },
+    "298j": { "components": ["对", "対"], "disunified": [] },
+    "298k": { "components": ["奎"], "disunified": [] },
+    "298l": { "components": ["睿", "䜭"], "disunified": [] },
+    "298m": { "components": ["匝"], "disunified": [] },
+    "298n": { "components": ["聊", "𦕅"], "disunified": [] },
+    "298p": { "components": ["齊"], "disunified": [] },
+    "298q": { "components": ["㡀", "𰏘"], "disunified": [] },
+    "298r": { "components": ["㐱", "⿱大彡"], "disunified": [] },
+    "298s": { "components": ["辛", "𨐌"], "disunified": [] },
+    "298t": { "components": ["屑", "㞕"], "disunified": [] },
+    "298zb": { "components": ["⿱丵𠮛", "⿱丵口"], "disunified": [] },
+    "299": { "components": ["黃", "黄"], "disunified": [] },
+    "300": {
+      "components": ["堇", "菫", "𦰌"],
+      "disunified": [
+        ["堇", "菫", "𦰌"],
+        ["謹", "𧫴"]
+      ]
+    },
+    "301": { "components": ["𦰩", "", "⿱艹㕦"], "disunified": [] },
+    "303": { "components": ["廿", "龷"], "disunified": [] },
+    "304": {
+      "components": ["寉", "隺"],
+      "disunified": [
+        ["寉", "隺"],
+        ["搉", "㩁"],
+        ["榷", "𣙜"]
+      ]
+    },
+    "305": { "components": ["⿱", "Ｘ", "Ｙ", "⿸", "Ｘ", "Ｙ"], "disunified": [] },
+    "306": {
+      "components": ["睿", "𥈠"],
+      "disunified": [
+        ["叡", "𠮉"],
+        ["濬", "𤀹"],
+        ["睿", "𥈠"],
+        ["𧯕", "𧯖"]
+      ]
+    },
+    "306b": { "components": ["⿸虍⿳一八𥃦", "⿳⺊冖⿳七一⿱八𥃦", "⿸𬟩目", "⿳⺊冖⿳七火目"], "disunified": [] },
+    "307": {
+      "components": ["⿰", "Ｘ", "Ｙ", "⿺", "Ｘ", "Ｙ"],
+      "disunified": [
+        ["勀", "勊"],
+        ["訄", "𧥠"],
+        ["鳩", "𩾛"],
+        ["𠅣", "𡕧"],
+        ["𠓓", "𨮠"],
+        ["𡚮", "𡚰"],
+        ["𡥸", "𡲪"]
+      ]
+    },
+    "307b": { "components": ["⿰⬚焦", "⿱⿰⬚隹灬"], "disunified": [] },
+    "307d": { "components": ["啟", "啓"], "disunified": [] },
+    "308": { "components": ["尨"], "disunified": [] },
+    "309": { "components": ["取"], "disunified": [] },
+    "310": { "components": ["梟"], "disunified": [] },
+    "311": { "components": ["虍"], "disunified": [] },
+    "312b": { "components": ["𠚏"], "disunified": [] },
+    "312c": { "components": ["𢛢"], "disunified": [] },
+    "313": { "components": ["吳", "吴", "呉"], "disunified": [] },
+    "314": {
+      "components": ["争", "爭"],
+      "disunified": [
+        ["挣", "掙"],
+        ["狰", "猙"],
+        ["睁", "睜"]
+      ]
+    },
+    "315": { "components": ["為", "爲"], "disunified": [] },
+    "316": {
+      "components": ["口", ""],
+      "disunified": [
+        ["亭", "𠅘"],
+        ["亮", "𠅙"],
+        ["亳", "𠅢"],
+        ["諄", "𧩽"],
+        ["𧓂", "𧓚"]
+      ]
+    },
+    "317": {
+      "components": ["回", "囬", "囙", "囘"],
+      "disunified": [
+        ["回", "囬"],
+        ["廻", "廽"],
+        ["蛔", "蜖"],
+        ["𩞒", "𩞮"],
+        ["卣", "㔽"],
+        ["㤙", "𢙍"],
+        ["𠰸", "𠲛"],
+        ["𤤨", "㻁"],
+        ["𪜭", "佪"],
+        ["𬵈", "鮰"],
+        ["𭰊", "洄"]
+      ]
+    },
+    "317c": { "components": ["嗇", "𮧌"], "disunified": [] },
+    "318": { "components": ["圖", "圗"], "disunified": [] },
+    "319": { "components": ["靑", "青", "𤯞", "𤯝"], "disunified": [] },
+    "320": { "components": ["昷", "𥁕"], "disunified": [["𩟣", "𩟤"]] },
+    "321": {
+      "components": ["同", ""],
+      "disunified": [
+        ["𦦝", "𦦧"],
+        ["𦦞", "𦦡"]
+      ]
+    },
+    "322": {
+      "components": ["魚", "𩵋", "𮫬", "𮫮", "𤉯", "⿱𧢲大", "𤋳"],
+      "disunified": [
+        ["蘅", "𧄇"],
+        ["蘓", "𧁨"],
+        ["衡", "𢖍"],
+        ["魚", "𩵋"],
+        ["鮕", "𩾀"],
+        ["𩷟", "𩾉"],
+        ["𩸙", "𩸺"],
+        ["𩼇", "𩾍"]
+      ]
+    },
+    "322b": { "components": ["耎", "䎡"], "disunified": [] },
+    "323": { "components": ["曷", "⿱日匂"], "disunified": [] },
+    "324": {
+      "components": ["賴", "頼"],
+      "disunified": [
+        ["賴", "頼"],
+        ["𪈈", "𪈐"]
+      ]
+    },
+    "327": {
+      "components": ["疐", "𤴡"],
+      "disunified": [
+        ["疐", "𤴡"],
+        ["𠏴", "𠐑"],
+        ["𢷐", "𢷟"],
+        ["𨆫", "𨇈"]
+      ]
+    },
+    "328": { "components": ["乑", "𧰨"], "disunified": [["𣽍", "𣾄"]] },
+    "329": {
+      "components": ["眾", "衆"],
+      "disunified": [
+        ["潀", "潨"],
+        ["𩅉", "𩅧"]
+      ]
+    },
+    "329a": { "components": ["聚", "𬥁"], "disunified": [] },
+    "330": {
+      "components": ["壽", "夀"],
+      "disunified": [
+        ["擣", "𢷬"],
+        ["燽", "𤐭"]
+      ]
+    },
+    "331": { "components": ["兎", "兔"], "disunified": [["寃", "𡨘"]] },
+    "332": {
+      "components": ["衛", "衞"],
+      "disunified": [
+        ["讆", "讏"],
+        ["躗", "躛"]
+      ]
+    },
+    "334": { "components": ["廩", "廪"], "disunified": [["廩", "廪"]] },
+    "335": { "components": ["頙", "𩑠"], "disunified": [["頙", "𩑠"]] },
+    "337": {
+      "components": ["亷", "廉"],
+      "disunified": [
+        ["亷", "廉"],
+        ["濂", "濓"],
+        ["燫", "𤒄"],
+        ["蠊", "𧒲"],
+        ["鐮", "䥥"],
+        ["𢅏", "𢅖"],
+        ["𤅃", "𤅄"],
+        ["𧸖", "𧸜"],
+        ["𩼔", "𩼖"]
+      ]
+    },
+    "338": { "components": ["冎"], "disunified": [] },
+    "339": { "components": ["骨"], "disunified": [] },
+    "341": { "components": ["稽", "𥡴"], "disunified": [["稽", "𥡴"]] },
+    "341b": { "components": ["𥻳", "⿰𥘈籴"], "disunified": [] },
+    "342": {
+      "components": ["舉", "擧", "𦦙"],
+      "disunified": [
+        ["擧", "舉", "𦦙"],
+        ["攑", "㩮"],
+        ["櫸", "欅", "𣟱"]
+      ]
+    },
+    "342a": { "components": ["举", "挙"], "disunified": [] },
+    "343": {
+      "components": ["卻", "郤"],
+      "disunified": [
+        ["卻", "郤"],
+        ["𦃁", "𦃛"]
+      ]
+    },
+    "344": { "components": ["切", "⿰土刀"], "disunified": [["𢗧", "𢘰"]] },
+    "348": {
+      "components": ["𡝤", "婁"],
+      "disunified": [
+        ["婁", "𡝤"],
+        ["數", "𢿙"],
+        ["㜢", "𡡎"],
+        ["𣰝", "𣰢"]
+      ]
+    },
+    "349": { "components": ["犀", "𫵠"], "disunified": [] },
+    "350": {
+      "components": ["荒"],
+      "disunified": [
+        ["𤠛", "𤠤"],
+        ["𥠸", "𥡃"]
+      ]
+    },
+    "351": {
+      "components": ["罔", "㒺"],
+      "disunified": [
+        ["罔", "㒺"],
+        ["蝄", "𧍑"]
+      ]
+    },
+    "352": {
+      "components": ["𣎆", "𦝠", "𦟀"],
+      "disunified": [
+        ["嬴", "𡣍"],
+        ["羸", "𦏞"],
+        ["贏", "𦢼"]
+      ]
+    },
+    "352a": { "components": ["吂", "⿱亾口"], "disunified": [] },
+    "352b": { "components": ["𮊵", "羸", "⿳亡罒⿰羘几", "⿱吂⿰羘几"], "disunified": [] },
+    "353": { "components": ["门"], "disunified": [] },
+    "354": { "components": ["言"], "disunified": [] },
+    "354a": { "components": ["簔"], "disunified": [] },
+    "354e": { "components": ["刧", "刼", "劫"], "disunified": [] },
+    "354j": { "components": ["呙", "⿱口禸"], "disunified": [] },
+    "356": {
+      "components": ["皀", "𠧢"],
+      "disunified": [
+        ["匓", "𠣿"],
+        ["廏", "𢋁"],
+        ["皀", "𠧢"],
+        ["㲃", "𣪘"],
+        ["𠛵", "𠜷"]
+      ]
+    },
+    "357": { "components": [""], "disunified": [] },
+    "358": { "components": ["飠", "𩙿"], "disunified": [] },
+    "359": { "components": ["象", "𧰼"], "disunified": [["象", "𧰼"]] },
+    "360": { "components": ["巤"], "disunified": [] },
+    "361": { "components": ["囪", "囱"], "disunified": [["囪", "囱"]] },
+    "362": { "components": ["示", "礻"], "disunified": [["𥜨", "𥜪"]] },
+    "364": { "components": ["臧"], "disunified": [] },
+    "365": {
+      "components": ["庶", "庻"],
+      "disunified": [
+        ["庶", "庻"],
+        ["𡂪", "𡂭"]
+      ]
+    },
+    "366": { "components": ["𠔥"], "disunified": [] },
+    "367": {
+      "components": ["軗", "𣪠"],
+      "disunified": [
+        ["墼", "𡐊"],
+        ["軗", "𣪠"],
+        ["𣤖", "𣤢"],
+        ["𤮈", "𤮛"]
+      ]
+    },
+    "369": { "components": ["並"], "disunified": [] },
+    "370": { "components": ["虚", "虛"], "disunified": [] },
+    "370a": { "components": ["戲", "戱"], "disunified": [] },
+    "371": {
+      "components": ["蒙", "𫎇"],
+      "disunified": [
+        ["曚", "𣋡"],
+        ["靀", "𩆬"],
+        ["䙩", "𧞑"],
+        ["𤯼", "𤯾"],
+        ["𧭊", "𧭙"]
+      ]
+    },
+    "372": {
+      "components": ["彐", "彑"],
+      "disunified": [
+        ["彙", "彚"],
+        ["𡩀", "𡩚"],
+        ["𨔡", "𨔵"]
+      ]
+    },
+    "375": { "components": ["䍃"], "disunified": [["愮", "𢝾"]] },
+    "381": { "components": ["㱿", "𣪊"], "disunified": [["㱿", "𣪊"]] },
+    "383": { "components": ["畫", "畵"], "disunified": [["畫", "畵"]] },
+    "384": { "components": ["俞", "兪"], "disunified": [] },
+    "386": { "components": ["恵", "惠"], "disunified": [["鏸", "𨫍"]] },
+    "387": { "components": ["専", "專"], "disunified": [] },
+    "388": { "components": ["晉", "晋", "𣈆"], "disunified": [["瑨", "𤨁"]] },
+    "389": {
+      "components": ["疌", "⿳⺊彐龰", "⿳", "⺊", "", "龰"],
+      "disunified": [
+        ["倢", "偼"],
+        ["啑", "𠸝"],
+        ["捷", "㨗"],
+        ["睫", "𥈤"],
+        ["萐", "𦵉"],
+        ["蓵", "𦻴"],
+        ["誱", "𧪌"],
+        ["𣓉", "𣕹"],
+        ["𧐥", "𧑻"]
+      ]
+    },
+    "391": { "components": ["羮", "羹"], "disunified": [["𦢋", "𦣍"]] },
+    "392": { "components": ["带", "帯"], "disunified": [["带", "帯"]] },
+    "393": {
+      "components": ["龰", ""],
+      "disunified": [
+        ["足", "𠯁"],
+        ["縦", "𦂵"]
+      ]
+    },
+    "395": { "components": ["亟", "凾"], "disunified": [["𣶬", "𣷉"]] },
+    "397": {
+      "components": ["𣦼", "𣦻", "⿰歹又"],
+      "disunified": [
+        ["粲", "𥹏"],
+        ["餐", "䬸"]
+      ]
+    },
+    "397a": { "components": ["殄", "𱥃"], "disunified": [] },
+    "400a": { "components": ["𢃄", "帶"], "disunified": [] },
+    "401": {
+      "components": ["奂", "奐", "烉"],
+      "disunified": [
+        ["唤", "喚"],
+        ["奂", "奐"],
+        ["寏", "𡨡"],
+        ["愌", "𢚾"],
+        ["换", "換"],
+        ["涣", "渙"],
+        ["焕", "煥"],
+        ["瑍", "𤥺"],
+        ["痪", "瘓"],
+        ["㛟", "𡞵"]
+      ]
+    },
+    "405": {
+      "components": ["攵", "攴"],
+      "disunified": [
+        ["攴", "攵"],
+        ["攺", "𢻰"],
+        ["敀", "𤽐"],
+        ["敂", "𢼒"],
+        ["敆", "㪉"],
+        ["敋", "𢼛"],
+        ["敌", "𢼤"],
+        ["敍", "敘"],
+        ["敠", "敪"],
+        ["敤", "㪙"],
+        ["敥", "𢽻"],
+        ["敧", "𢽽"],
+        ["敨", "㪗"],
+        ["敩", "𢽾"],
+        ["敭", "𢾙"],
+        ["敯", "𢾞"],
+        ["敱", "敳"],
+        ["敲", "㪣"],
+        ["數", "𢿘"],
+        ["敺", "𢿛"],
+        ["敽", "敿"],
+        ["敾", "㪨"],
+        ["斀", "𣀈"],
+        ["斁", "𣀇"],
+        ["斅", "斆"],
+        ["枚", "𣏽"],
+        ["炇", "𤆝"],
+        ["牧", "𤘴"],
+        ["玫", "㺳"],
+        ["絛", "𠍞"],
+        ["致", "𦤺"],
+        ["變", "𣀵"],
+        ["贁", "𣀕"],
+        ["軙", "𨊴"],
+        ["㢭", "𢎿"],
+        ["㪃", "𢼔"],
+        ["㪆", "𢼕"],
+        ["㪊", "𢽏"],
+        ["㪋", "𢽎"],
+        ["㪐", "𢽲"],
+        ["㪑", "𢽱"],
+        ["㪛", "𢾤"],
+        ["㪧", "𢿴"],
+        ["㳊", "𣲏"],
+        ["䍩", "𢼝"],
+        ["䵇", "𪎘"],
+        ["𡵨", "𡵲"],
+        ["𢪊", "𢪛"],
+        ["𢻫", "𢻱"],
+        ["𢻼", "𢼈"],
+        ["𢼂", "𤕝"],
+        ["𢼗", "𥘦"],
+        ["𢼦", "𢼭"],
+        ["𢼨", "𢼮"],
+        ["𢼩", "𢼶"],
+        ["𢼫", "𢼬"],
+        ["𢼯", "𢼴"],
+        ["𢼹", "𢽊"],
+        ["𢼼", "𢽐"],
+        ["𢼾", "𢽋"],
+        ["𢽚", "𢽴"],
+        ["𢽜", "𢽷"],
+        ["𢽢", "𢽵"],
+        ["𢽣", "𢽶"],
+        ["𢽪", "𢽰"],
+        ["𢽫", "𢾣"],
+        ["𢾁", "𢾝"],
+        ["𢾅", "𢾖"],
+        ["𢾊", "𢾛"],
+        ["𢾋", "𢾡"],
+        ["𢾍", "𢾕"],
+        ["𢾎", "𢾜"],
+        ["𢾑", "𢾚"],
+        ["𢾲", "𢾼"],
+        ["𢾺", "𢾻"],
+        ["𢿍", "𣁛"],
+        ["𢿏", "𢿖"],
+        ["𢿕", "𢿜"],
+        ["𢿢", "𢿳"],
+        ["𢿣", "𢿲"],
+        ["𢿦", "𢿽"],
+        ["𢿧", "𢿵"],
+        ["𢿨", "𢿱"],
+        ["𢿾", "𣀉"],
+        ["𣀃", "𣀊"],
+        ["𣀓", "𣀘"],
+        ["𣀛", "𣀠"],
+        ["𣀜", "𣀡"],
+        ["𣀤", "𣀩"],
+        ["𣀧", "𩀼"],
+        ["𣀶", "𣀹"],
+        ["𣀸", "𣀺"],
+        ["𣀻", "𣀼"],
+        ["𥃊", "𥃎"],
+        ["𨈙", "𨈡"],
+        ["𩉩", "𩉲"],
+        ["𪌏", "𪌑"],
+        ["𪔻", "𪔿"],
+        ["坆", "𪢺"],
+        ["𡛇", "𪥩"],
+        ["𤯛", "𪯉"]
+      ]
+    },
+    "407": { "components": ["龜", "⿷", "", "目"], "disunified": [["𥤚", "𥤛"]] },
+    "408": { "components": ["工"], "disunified": [["江", "𣲅"]] },
+    "410": { "components": ["乖", "⿱", "丿", ""], "disunified": [] },
+    "413": { "components": ["黎", "𪏭"], "disunified": [] },
+    "414": { "components": ["𡍮", "⿱", "", "一"], "disunified": [] },
+    "415": { "components": ["尞", "𤊽"], "disunified": [] },
+    "416": { "components": ["票", "㶾", "⿳覀二火"], "disunified": [] },
+    "419": { "components": ["尋", "𡬶"], "disunified": [] },
+    "421": { "components": ["覃", "⿱覀𤰞"], "disunified": [] },
+    "423": { "components": ["走", "𧺆", "𣥚"], "disunified": [] },
+    "424": {
+      "components": ["奇", "竒"],
+      "disunified": [
+        ["㟢", "嵜"],
+        ["崎", "﨑"],
+        ["倚", "𠋣"],
+        ["掎", "𢰤"],
+        ["欹", "𣣱"],
+        ["琦", "𤦺"],
+        ["碕", "𥔎"],
+        ["㚡", "𥪼"],
+        ["綺", "𦂶"],
+        ["錡", "𨪆"],
+        ["𨵤", "𨵎"],
+        ["𠵇", "𫫀"],
+        ["埼", "𫮍"],
+        ["椅", "𬃪"],
+        ["寄", "𭔃"],
+        ["敧", "𭣿"],
+        ["旖", "𭥃"],
+        ["猗", "𭸟"],
+        ["㾨", "𭼝"],
+        ["䛴", "𮘩"],
+        ["騎", "𮪍"]
+      ]
+    },
+    "425": {
+      "components": ["或", "𢦙"],
+      "disunified": [
+        ["䰥", "𩳠"],
+        ["掝", "𭠵"],
+        ["淢", "𣴤"],
+        ["𧣼", "𧣱"]
+      ]
+    },
+    "426": { "components": ["⿱止缶"], "disunified": [] },
+    "427": { "components": ["卵", "𡖉"], "disunified": [] },
+    "430": { "components": ["氵", "氺"], "disunified": [] },
+    "430a": { "components": ["⿱䒑八", "⿳⿰一一一⿰一一"], "disunified": [] },
+    "432": { "components": ["各", "⿱叉口"], "disunified": [] },
+    "433": { "components": ["𣶒", "⿲丿⿳八一八丨"], "disunified": [] },
+    "434": { "components": ["𧴲", "𧴪"], "disunified": [] },
+    "436": { "components": ["⿰龺⿱大⬚", "⿰龺⿱人⬚", "⿰龺⿱𠂉⬚"], "disunified": [] },
+    "437": { "components": ["享", "⿳亠丷子"], "disunified": [] },
+    "439": { "components": ["瓦", "𭂬", "⿵几二", "𭺛", "𭺜"], "disunified": [] },
+    "440": { "components": ["𡉵", "⿰土𪟨", "⿻北乚"], "disunified": [] },
+    "441": { "components": ["鬼"], "disunified": [] },
+    "442": { "components": ["粦", "⿱𰉗⿰夕𰀁", "⿱𰉗舛"], "disunified": [] },
+    "442a": { "components": ["桀", "𱣎"], "disunified": [] },
+    "443": { "components": ["鹿", "𢉖"], "disunified": [] },
+    "444": { "components": ["⿱此⬚"], "disunified": [] },
+    "446": { "components": ["豈", "⿱止豆"], "disunified": [] },
+    "447": { "components": ["㖾"], "disunified": [] },
+    "448": { "components": ["賓", "賔"], "disunified": [] },
+    "449": { "components": ["罙"], "disunified": [] },
+    "450": { "components": ["夒"], "disunified": [] },
+    "451": { "components": ["辰", "𮝾", "𫝕"], "disunified": [] },
+    "452": { "components": ["枼", "𭩠", "𣏋", "𣐂", "枽"], "disunified": [] },
+    "454": { "components": ["⿱廿巾", "⿱廿帀", "⿱龷巾"], "disunified": [["㒼", "䓣"]] },
+    "454a": { "components": ["滿", "𱧼"], "disunified": [] },
+    "455": { "components": ["詹", "𦧕", "𭉵"], "disunified": [] },
+    "456": { "components": ["雚", "𮥿"], "disunified": [] },
+    "456a": { "components": ["⿱龷隹", "⿱业隹"], "disunified": [] },
+    "459": { "components": ["番", "畨"], "disunified": [] },
+    "462": { "components": ["脊"], "disunified": [] },
+    "463": { "components": ["𫥎"], "disunified": [] },
+    "464": { "components": ["頟", "𬱃"], "disunified": [] },
+    "464b": { "components": ["𱂥", "⿰名页"], "disunified": [] },
+    "465": { "components": ["曼", "𭦟", "𭦗"], "disunified": [] },
+    "466": { "components": ["祭", "𥙊"], "disunified": [] },
+    "472": { "components": ["韋", "𮧯"], "disunified": [] },
+    "473": { "components": ["其"], "disunified": [] },
+    "474": { "components": ["矛", "𭿵"], "disunified": [] },
+    "475": { "components": ["允", "𠃔"], "disunified": [] },
+    "477": { "components": ["繭", "𧁧"], "disunified": [] },
+    "481": { "components": ["宣", "𭁴"], "disunified": [] },
+    "482": { "components": ["隂", "陰"], "disunified": [] },
+    "483": { "components": ["畱", "𤲢"], "disunified": [] }
+  },
+  "2": {
+    "1": {
+      "components": ["壬", "王", "𡈼"],
+      "disunified": [
+        ["任", "仼"],
+        ["壬", "王", "𡈼"],
+        ["抂", "𢪭"],
+        ["枉", "𣐅"],
+        ["狂", "狅"],
+        ["現", "𧠒"],
+        ["祍", "𥘛"],
+        ["紝", "𥿁"],
+        ["軖", "軠"],
+        ["迋", "𨑳"],
+        ["閏", "𨳝"],
+        ["頊", "𩑙"],
+        ["㕵", "𠰃"],
+        ["䚾", "𧥶"],
+        ["𡔞", "𤣴"],
+        ["𦬬", "𦬰"],
+        ["𨓏", "𨓒"],
+        ["𩂊", "𩂐"]
+      ]
+    },
+    "2": { "components": ["舌"], "disunified": [] },
+    "8": {
+      "components": ["天", "夭"],
+      "disunified": [
+        ["乔", "𡗤"],
+        ["天", "夭"],
+        ["洖", "𣵗"],
+        ["祅", "祆"],
+        ["蚕", "𧉕"],
+        ["訞", "䚶"]
+      ]
+    },
+    "16": { "components": ["叁", "参"], "disunified": [["毵", "𣮟"]] },
+    "17": {
+      "components": ["參", "叄"],
+      "disunified": [
+        ["慘", "𢠊"],
+        ["㺑", "𤡙"]
+      ]
+    },
+    "27b": { "components": ["𬉸", "谷"], "disunified": [] },
+    "37": {
+      "components": ["十", "𠂇"],
+      "disunified": [
+        ["十", "𠂇"],
+        ["邗", "䢴"]
+      ]
+    },
+    "47": { "components": ["⿰二⬚", "⿰冫⬚"], "disunified": [] },
+    "49": {
+      "components": ["戌", "戍"],
+      "disunified": [
+        ["戌", "戍"],
+        ["荗", "𦮠"],
+        ["㖅", "𠲌"]
+      ]
+    },
+    "53": {
+      "components": ["月", "⺼"],
+      "disunified": [
+        ["幐", "㬺"],
+        ["朌", "肦"],
+        ["朏", "胐"],
+        ["朐", "胊"],
+        ["朓", "脁"],
+        ["朘", "脧"],
+        ["朣", "膧"],
+        ["朦", "䑃"],
+        ["朧", "𦢫"],
+        ["胶", "㬵"],
+        ["脼", "𣍷"],
+        ["腘", "𦛢"],
+        ["膒", "𦟾"],
+        ["㬶", "𦛩"],
+        ["㬻", "䐠"],
+        ["䏞", "𦚜"],
+        ["𣍦", "𦙿"],
+        ["𣎅", "𦝲"],
+        ["𣎛", "𦠈"],
+        ["𣎟", "𦠅"],
+        ["𦊈", "𦚋"],
+        ["𦡂", "𦡦"]
+      ]
+    },
+    "55": {
+      "components": ["凡", "卂"],
+      "disunified": [
+        ["凡", "卂"],
+        ["杋", "㭄"],
+        ["煢", "𠙦"],
+        ["芃", "䒖"],
+        ["茕", "䒮"],
+        ["訉", "訊"],
+        ["軐", "軓"],
+        ["迅", "𨑙"],
+        ["骪", "𩨖"],
+        ["鳵", "𩾨"],
+        ["㷀", "𤈺"],
+        ["㺬", "𤣲"],
+        ["䭵", "𩡰"],
+        ["𤜢", "𤜦"],
+        ["𤬨", "𤬫"],
+        ["𥃴", "𥃵"]
+      ]
+    },
+    "56": { "components": ["凡"], "disunified": [["𩖛", "𩖜"]] },
+    "61a": { "components": ["永", "𣱵"], "disunified": [["銢", "𨥭"]] },
+    "64": { "components": ["亽", "亼"], "disunified": [["亼", "亽"]] },
+    "72": { "components": ["士", "𰀁"], "disunified": [] },
+    "79": {
+      "components": ["", "𭃂", "冄"],
+      "disunified": [
+        ["那", "𨙻"],
+        ["𦐃", "𦐎"],
+        ["𩑞", "𩑫"]
+      ]
+    },
+    "80": { "components": ["彐", "𫜹", "⺕"], "disunified": [["当", "𢑐"]] },
+    "82a": { "components": ["⿱", "⬚", "", "⿱⬚𰀄", "⿱⬚亡"], "disunified": [] },
+    "83": { "components": ["毌", "田"], "disunified": [["毌", "田"]] },
+    "84": {
+      "components": ["另", "叧", "𠮠"],
+      "disunified": [
+        ["另", "叧", "𠮠"],
+        ["𠕕", "𠡋"]
+      ]
+    },
+    "87": {
+      "components": ["圣", "𢀖"],
+      "disunified": [
+        ["劲", "𠡍"],
+        ["圣", "𢀖"],
+        ["柽", "𣐕"],
+        ["泾", "𣲾"],
+        ["烃", "𤇂"],
+        ["硁", "𥑋"],
+        ["胫", "𦙾"]
+      ]
+    },
+    "88": { "components": ["圼", "𭥐"], "disunified": [["𧨚", "𧨤"]] },
+    "89": {
+      "components": ["𱼭", "𬛸"],
+      "disunified": [
+        ["涅", "湼"],
+        ["㘿", "𡍤"],
+        ["㷐", "𤉊"],
+        ["䛼", "𧨚"],
+        ["𣒋", "𣕕"],
+        ["𦛠", "𦞆"]
+      ]
+    },
+    "90": { "components": ["舀", "𱬹", "⿱爫罒"], "disunified": [] },
+    "92": {
+      "components": ["夂", "夊"],
+      "disunified": [
+        ["夂", "夊"],
+        ["汷", "𣲋"]
+      ]
+    },
+    "92a": { "components": ["歹"], "disunified": [] },
+    "93": {
+      "components": ["亏", "亐"],
+      "disunified": [
+        ["亏", "亐"],
+        ["杇", "𣏓"],
+        ["㢪", "𢎰"],
+        ["𨚛", "𨚤"]
+      ]
+    },
+    "94": { "components": ["峀"], "disunified": [] },
+    "96": {
+      "components": ["屮", "山"],
+      "disunified": [
+        ["匩", "𠥆"],
+        ["屮", "山"],
+        ["屵", "𠨲"],
+        ["屾", "艸"],
+        ["崮", "𡹍"],
+        ["巂", "雟"],
+        ["芔", "𡷈"],
+        ["豈", "𧯛"],
+        ["㞣", "𡵳"],
+        ["㞭", "𡗡"],
+        ["㞷", "𡉚"],
+        ["𠕓", "𡴊"],
+        ["𡎨", "𡴠"],
+        ["𡯪", "𡯭"],
+        ["𡴁", "𡵏"],
+        ["𡴇", "𡵞"],
+        ["𡴎", "𡶫"],
+        ["𡴛", "𡹆"],
+        ["𡴜", "𡸱"],
+        ["𡴞", "𡹿"],
+        ["𡴥", "𡼁"],
+        ["𡴦", "𡼡"],
+        ["𢔷", "𢔺"],
+        ["𢼟", "𢽃"],
+        ["𣳫", "𣵭"],
+        ["𤈹", "𤉞"],
+        ["𦭠", "𦭫"]
+      ]
+    },
+    "109c": { "components": ["余"], "disunified": [] },
+    "109e": { "components": ["畬", "畲", "𤲞"], "disunified": [] },
+    "114": {
+      "components": ["且", "旦"],
+      "disunified": [
+        ["且", "旦"],
+        ["伹", "但"],
+        ["刞", "𠛣"],
+        ["助", "𠡎"],
+        ["呾", "咀"],
+        ["坥", "坦"],
+        ["妲", "姐"],
+        ["怚", "怛"],
+        ["抯", "担"],
+        ["柤", "柦"],
+        ["樝", "𣙁"],
+        ["沮", "泹"],
+        ["炟", "𤇅"],
+        ["狙", "狚"],
+        ["疸", "疽"],
+        ["砠", "𥑲"],
+        ["祖", "𥘵"],
+        ["笡", "笪"],
+        ["組", "䋎"],
+        ["罝", "𦊥"],
+        ["胆", "䏣"],
+        ["苴", "𦬹"],
+        ["蛆", "䖧"],
+        ["袒", "袓"],
+        ["觛", "𧣞"],
+        ["詚", "詛"],
+        ["趄", "䞡"],
+        ["跙", "𨀏"],
+        ["鉏", "鉭"],
+        ["靻", "靼"],
+        ["鴠", "鴡"],
+        ["㡹", "㡺"],
+        ["䣯", "𨠚"],
+        ["䪶", "𩑰"],
+        ["䱇", "䱉"],
+        ["䵣", "𪐵"],
+        ["𡨋", "𡨕"],
+        ["𢲶", "𢴈"],
+        ["𤇁", "𤇙"]
+      ]
+    },
+    "114a": { "components": ["助", "𦔳"], "disunified": [] },
+    "118": {
+      "components": ["冃", "日", "曰"],
+      "disunified": [
+        ["抇", "𢪏"],
+        ["晟", "𠕠"],
+        ["杲", "𠕖"],
+        ["汨", "汩"],
+        ["𠕝", "𣆚"],
+        ["𠕦", "𣈯"]
+      ]
+    },
+    "119": {
+      "components": ["儿", "几"],
+      "disunified": [
+        ["儿", "几"],
+        ["允", "𠘭"],
+        ["充", "𠘺"],
+        ["冗", "㓁"],
+        ["売", "壳"],
+        ["尣", "𡯂"],
+        ["鈗", "𨥡"],
+        ["鳬", "𠒎"],
+        ["𢪚", "𢪨"]
+      ]
+    },
+    "119a": { "components": ["冗", "𠕴"], "disunified": [] },
+    "120": {
+      "components": ["己", "㔾"],
+      "disunified": [
+        ["卺", "巹"],
+        ["屺", "𡴱"],
+        ["岂", "𡴼"],
+        ["己", "㔾"],
+        ["忋", "𢖭"],
+        ["氾", "𣲆"],
+        ["芑", "𦫾"],
+        ["𥐗", "𥐦"],
+        ["𨊠", "𨊲"]
+      ]
+    },
+    "121": {
+      "components": ["己", "巳"],
+      "disunified": [
+        ["圮", "圯"],
+        ["妃", "𡚱"],
+        ["屺", "𡵆"],
+        ["己", "巳"],
+        ["改", "攺"],
+        ["杞", "𣏌"],
+        ["汜", "𣲆"],
+        ["釲", "𨥈"],
+        ["魢", "𩵗"],
+        ["㞯", "𡵒"],
+        ["㰝", "𣢇"],
+        ["𡊈", "𡊓"],
+        ["𢚓", "𢚢"],
+        ["𤓿", "𤔂"],
+        ["巽", "𢁉"]
+      ]
+    },
+    "122": {
+      "components": ["己", "已"],
+      "disunified": [
+        ["圮", "𡉏"],
+        ["屺", "𡴾"],
+        ["己", "已"],
+        ["玘", "𤣱"],
+        ["䄫", "𥝗"],
+        ["𢩵", "𢩽"]
+      ]
+    },
+    "123": {
+      "components": ["巳", "㔾"],
+      "disunified": [
+        ["厄", "𢀴"],
+        ["巳", "㔾"],
+        ["砈", "𥑉"],
+        ["𡱹", "𡲏"],
+        ["𡴱", "𡵆"],
+        ["𦫾", "𦬊"]
+      ]
+    },
+    "126": { "components": ["夲", "本"], "disunified": [["㤒", "㤓"]] },
+    "127": {
+      "components": ["义", "叉"],
+      "disunified": [
+        ["义", "叉"],
+        ["舣", "䑡"],
+        ["靫", "𩉠"],
+        ["䂘", "𥐟"],
+        ["𤜥", "𤜫"]
+      ]
+    },
+    "129": {
+      "components": ["么", "幺"],
+      "disunified": [
+        ["么", "幺"],
+        ["庅", "𢇝"],
+        ["懡", "𢣗"],
+        ["㭃", "𣏈"],
+        ["𢩻", "𢩼"],
+        ["𩑑", "𩑗"]
+      ]
+    },
+    "132": { "components": ["谷", "𧮫"], "disunified": [["谷", "𧮫"]] },
+    "132a": {
+      "components": ["由", "𠙹", "凷", "𠙽"],
+      "disunified": [
+        ["由", "𠙹"],
+        ["𥇗", "𥇤"],
+        ["𨸸", "𫔼"]
+      ]
+    },
+    "132c": { "components": ["夐"], "disunified": [] },
+    "139a": { "components": ["具", "⿱目大"], "disunified": [] },
+    "140": {
+      "components": ["匕", "𠤎"],
+      "disunified": [
+        ["匕", "𠤎"],
+        ["㔫", "𡯃"],
+        ["𡚧", "𡚨"]
+      ]
+    },
+    "141": {
+      "components": ["七", "匕", "𠤎"],
+      "disunified": [
+        ["叱", "𠮟"],
+        ["梍", "梎"],
+        ["皀", "皂"],
+        ["𡨇", "𡨗"],
+        ["𣳃", "𣳊"],
+        ["𨚛", "𨚤"],
+        ["𩵏", "𩵐"],
+        ["𩾔", "𩾕"]
+      ]
+    },
+    "141a": { "components": ["幼", "㓜"], "disunified": [] },
+    "141b": { "components": ["刀", "力"], "disunified": [] },
+    "141c": { "components": ["尼"], "disunified": [] },
+    "141d": { "components": ["倉", "𫝉", "⿱亽君", "⿱亼君"], "disunified": [] },
+    "141e": { "components": ["攴", "支"], "disunified": [] },
+    "143": { "components": ["亡", "亾", "兦"], "disunified": [] },
+    "146": {
+      "components": ["入", "𠆢"],
+      "disunified": [
+        ["亼", "𠓛"],
+        ["仐", "𠓝"],
+        ["仒", "𠓞"],
+        ["仚", "屳"],
+        ["仝", "㒰"],
+        ["入", "𠆢"],
+        ["尒", "𡭗"],
+        ["氼", "𣱸"],
+        ["㞤", "㞥"],
+        ["䓥", "𠌓"],
+        ["𠈮", "𧾺"],
+        ["𠌆", "𠓳"],
+        ["𡌵", "𦚙"],
+        ["𥃦", "𥃮"],
+        ["𦔴", "𦔵"]
+      ]
+    },
+    "147": {
+      "components": ["夾", "㚒"],
+      "disunified": [
+        ["夾", "㚒"],
+        ["陜", "陝"],
+        ["鿃", "䀹"],
+        ["䛟", "𧧵"]
+      ]
+    },
+    "149a": { "components": ["", "⿱⺈𠔿", "⿱刀㓁"], "disunified": [] },
+    "149b": { "components": ["負", "𧴥"], "disunified": [] },
+    "150": { "components": ["丆", "厂"], "disunified": [["丆", "厂"]] },
+    "151e": { "components": ["衣", "⿱𠂉𧘇"], "disunified": [] },
+    "152": {
+      "components": ["卝", "艹"],
+      "disunified": [
+        ["卝", "艹"],
+        ["苜", "𥄕"],
+        ["苟", "茍"],
+        ["萑", "雈"],
+        ["𠇎", "𢌯"],
+        ["𢇂", "𢇅"],
+        ["𦍋", "𦬒"],
+        ["𦤄", "𦤅"],
+        ["𨵿", "𨶚"]
+      ]
+    },
+    "154": {
+      "components": ["𠦄", "⿱十卄"],
+      "disunified": [
+        ["卉", "𠦄"],
+        ["𢱭", "𢳎"],
+        ["𨒍", "𨓄"]
+      ]
+    },
+    "159": {
+      "components": ["襾", "覀"],
+      "disunified": [
+        ["𧟠", "𧟡"],
+        ["𧟤", "𧟥"],
+        ["𧟱", "𧟵"],
+        ["𧟳", "𧟶"]
+      ]
+    },
+    "162": { "components": ["𦣝", "𦣞", "⿰㇓臣"], "disunified": [["𦣝", "𦣞"]] },
+    "163": {
+      "components": ["臣", "𦣞"],
+      "disunified": [
+        ["宦", "宧"],
+        ["弫", "弬"],
+        ["栕", "𣐵"],
+        ["臣", "𦣞"],
+        ["茝", "茞"],
+        ["賾", "𦣱"],
+        ["頣", "頤"],
+        ["𠱸", "𠲬"],
+        ["𤇴", "𤇸"],
+        ["𤱥", "𤱻"],
+        ["𦂳", "𦃂"],
+        ["𦚟", "𦚠"],
+        ["𩠝", "𩠡"],
+        ["𩠞", "𩠢"]
+      ]
+    },
+    "164": { "components": ["姫", "姬"], "disunified": [] },
+    "168": {
+      "components": ["臼", "𦥑", "⿱丿罒"],
+      "disunified": [
+        ["臼", "𦥑"],
+        ["萖", "𦯵"]
+      ]
+    },
+    "178a": { "components": ["沓", "㳫"], "disunified": [] },
+    "178b": { "components": ["春", "舂"], "disunified": [] },
+    "180": {
+      "components": ["幵", "开"],
+      "disunified": [
+        ["刑", "𠛬"],
+        ["幵", "开"],
+        ["𢆚", "𢆞"],
+        ["𣥎", "𣥭"]
+      ]
+    },
+    "182": { "components": ["毋", "毌", "母"], "disunified": [["𦰓", "𦲝"]] },
+    "184a": { "components": ["墨", "𱗐"], "disunified": [] },
+    "186": {
+      "components": ["東", "柬"],
+      "disunified": [
+        ["倲", "𠋖"],
+        ["埬", "堜"],
+        ["娻", "媡"],
+        ["徚", "𢔅"],
+        ["揀", "㨂"],
+        ["朄", "𣌾"],
+        ["東", "柬"],
+        ["棟", "楝"],
+        ["欄", "𣟬"],
+        ["氭", "𣱨"],
+        ["涷", "湅"],
+        ["瑓", "𤦪"],
+        ["菄", "萰"],
+        ["蝀", "𧍴"],
+        ["闌", "䦨"],
+        ["鯟", "鰊"],
+        ["㖦", "𠷬"],
+        ["𤗗", "𤗛"],
+        ["𧡍", "𧡴"],
+        ["𧹩", "𧹯"]
+      ]
+    },
+    "187": { "components": ["曽", "曾", "𭦌"], "disunified": [] },
+    "188a": { "components": ["雨"], "disunified": [] },
+    "188b": { "components": ["⿰孛⬚", "⿰⿱龸子⬚"], "disunified": [] },
+    "194": {
+      "components": ["夂", "攵", "文"],
+      "disunified": [
+        ["夂", "攵"],
+        ["夑", "𣀢"],
+        ["汷", "㳊"],
+        ["𡕕", "𢻯"],
+        ["𡙋", "𡙐"],
+        ["𩅗", "𩅬"]
+      ]
+    },
+    "197": {
+      "components": ["巿", "市"],
+      "disunified": [
+        ["巿", "市"],
+        ["杮", "柿"],
+        ["㤄", "𢘥"],
+        ["𩦔", "𩦴"]
+      ]
+    },
+    "199": { "components": ["艮", ""], "disunified": [] },
+    "209": {
+      "components": ["匚", "匸"],
+      "disunified": [
+        ["匚", "匸"],
+        ["𠥇", "𠥵"]
+      ]
+    },
+    "210a": { "components": ["㐄", "牛"], "disunified": [] },
+    "213a": { "components": ["朁", "替", "㬱"], "disunified": [] },
+    "214": {
+      "components": ["兀", "几"],
+      "disunified": [
+        ["兀", "几"],
+        ["冗", "𠕶"],
+        ["抏", "𢪁"],
+        ["芁", "𦬂"],
+        ["髠", "髡"],
+        ["𠘩", "𠤐"],
+        ["𡵂", "𡵧"],
+        ["𥃯", "𥃺"],
+        ["𥩕", "𥩗"],
+        ["𧿊", "𧿙"],
+        ["𩁸", "𩂁"]
+      ]
+    },
+    "220": {
+      "components": ["殳", "𠬛", ""],
+      "disunified": [
+        ["股", "𦘿"],
+        ["𤣻", "𤤄"]
+      ]
+    },
+    "220a": {
+      "components": ["殳", "𪠲", "⿱𠀃乂", "⿱口攵", "⿱𠚤攵", "⿱𠚤又"],
+      "disunified": [
+        ["𣳚", "没"],
+        ["𥏏", "殹"],
+        ["𨫁", "𨨻"],
+        ["𨱮", "𨱚"],
+        ["𬽹", "伇"],
+        ["𭃒", "𠚹"],
+        ["𭛠", "役"],
+        ["𭠘", "投"],
+        ["𭮈", "殁"],
+        ["𭮭", "𫨻"],
+        ["𭮰", "㱿"],
+        ["𭮱", "殷"],
+        ["𭮶", "殸"],
+        ["𭮺", "𣪵"],
+        ["𭮼", "毄"],
+        ["𮎆", "般"],
+        ["𮘂", "設"],
+        ["𮝇", "軗"]
+      ]
+    },
+    "221": {
+      "components": ["丌", "兀"],
+      "disunified": [
+        ["丌", "兀"],
+        ["亓", "元"],
+        ["㚦", "𡚲"],
+        ["䟚", "𧿙"],
+        ["𥾎", "𥾕"],
+        ["𧿁", "𧿄"]
+      ]
+    },
+    "222": {
+      "components": ["儿", "八"],
+      "disunified": [
+        ["儿", "八"],
+        ["四", "𡆦"],
+        ["貌", "𧳖"],
+        ["䡚", "𨌓"],
+        ["𡿚", "𡿟"],
+        ["𣴟", "𣴼"],
+        ["𦎊", "𦎔"],
+        ["𦛤", "𦛮"]
+      ]
+    },
+    "222a": { "components": ["圥", "⿱土八", "⿱㞢儿", "⿱㞢八"], "disunified": [] },
+    "222b": { "components": ["冏", "囧"], "disunified": [] },
+    "224": { "components": ["㕣", "公"], "disunified": [] },
+    "227": { "components": ["賣", "𧶠", "⿳山大買"], "disunified": [["賣", "𧶠"]] },
+    "228": {
+      "components": ["朮", "术"],
+      "disunified": [
+        ["怷", "怸"],
+        ["朮", "术"],
+        ["蒁", "𦳯"]
+      ]
+    },
+    "229": {
+      "components": ["林", "𣏟"],
+      "disunified": [
+        ["林", "𣏟"],
+        ["菻", "𦱍"],
+        ["潸", "𣽽"]
+      ]
+    },
+    "230": { "components": ["麻"], "disunified": [["痲", "痳"]] },
+    "230a": { "components": ["⿳𠂊灬⬚", "⿳𠂉灬⬚", "⿳亠灬⬚"], "disunified": [] },
+    "230b": { "components": ["⿳", "𠂊", "", "⬚", "⿳", "𠂉", "", "⬚"], "disunified": [] },
+    "232f": { "components": ["𧾷", "𤴔"], "disunified": [] },
+    "232g": { "components": ["羲", "𦏁"], "disunified": [] },
+    "232h": { "components": ["戊", "戉"], "disunified": [] },
+    "232j": { "components": ["夗", "夘"], "disunified": [] },
+    "239": {
+      "components": ["大", "犬"],
+      "disunified": [
+        ["伏", "㐲"],
+        ["吠", "𠯈"],
+        ["大", "犬"],
+        ["夶", "㹜"],
+        ["奖", "𤟒"],
+        ["奘", "𤞛"],
+        ["奜", "猆"],
+        ["忕", "𢗗"],
+        ["扷", "𢪺"],
+        ["杕", "枤"],
+        ["汏", "汱"],
+        ["獘", "𡚁"],
+        ["芖", "𦬫"],
+        ["闃", "𨵢"],
+        ["馱", "䭾"],
+        ["默", "𪐝"],
+        ["㚟", "𤟭"],
+        ["㧋", "𢪂"],
+        ["㺉", "𣪨"],
+        ["䲦", "𩿁"],
+        ["䲪", "𩿛"],
+        ["𡉑", "𡉩"],
+        ["𡗻", "𤝟"],
+        ["𢁖", "𤜧"],
+        ["𤣂", "𤳦"],
+        ["𦨐", "𦨚"],
+        ["𩡱", "𩡷"],
+        ["器", "𠾖"],
+        ["突", "𥤮"],
+        ["臭", "𦤀"],
+        ["類", "𩔖"]
+      ]
+    },
+    "243": {
+      "components": ["免", "兔"],
+      "disunified": [
+        ["免", "兔"],
+        ["冕", "𠕤"],
+        ["凂", "𠗟"],
+        ["娩", "婏"],
+        ["寃", "𡨚"],
+        ["挽", "𢯂"],
+        ["梚", "㭸"],
+        ["莬", "菟"],
+        ["鮸", "𩸃"],
+        ["㕙", "𠬍"],
+        ["㜶", "𡤎"],
+        ["𠠤", "𠠥"],
+        ["𥦙", "𥦱"],
+        ["𥱃", "𥳿"],
+        ["𩣦", "𩣮"],
+        ["𩾃", "𩾅"]
+      ]
+    },
+    "246": {
+      "components": ["豕", "豖"],
+      "disunified": [
+        ["椓", "㭬"],
+        ["涿", "𣵠"],
+        ["篴", "𥳤"],
+        ["豕", "豖"],
+        ["豚", "䐁"],
+        ["豛", "𧰵"],
+        ["豰", "𣫔"],
+        ["㞘", "𡱰"],
+        ["䖶", "𧌮"],
+        ["䦠", "𨴯"],
+        ["𦎇", "𦎜"],
+        ["𧱎", "𧱧"],
+        ["𧱓", "𧱦"],
+        ["琢", "𤥨"]
+      ]
+    },
+    "247": {
+      "components": ["叉", "㕚"],
+      "disunified": [
+        ["叉", "㕚"],
+        ["䀑", "𥄗"]
+      ]
+    },
+    "249": {
+      "components": ["丸", "九"],
+      "disunified": [
+        ["丸", "九"],
+        ["㐜", "𠂃"]
+      ]
+    },
+    "250": {
+      "components": ["尢", "尤"],
+      "disunified": [
+        ["厖", "𠩇"],
+        ["娏", "𡛪"],
+        ["尢", "尤"],
+        ["尨", "𡯎"],
+        ["蛖", "𧊑"],
+        ["訧", "𧥩"],
+        ["䓼", "𦳨"],
+        ["𡯙", "𡯟"],
+        ["𡯤", "𡯮"],
+        ["𡯺", "𩑣"],
+        ["𡰍", "𡰓"],
+        ["𡰎", "𩾵"],
+        ["𡰗", "𡰜"],
+        ["𦬍", "𦬓"]
+      ]
+    },
+    "252": {
+      "components": ["玉", "王"],
+      "disunified": [
+        ["匡", "匤"],
+        ["抂", "𢫛"],
+        ["橍", "𣜝"],
+        ["玉", "王"],
+        ["玨", "珏"],
+        ["玴", "𤤙"],
+        ["琞", "𣈂"],
+        ["璋", "𤨼"],
+        ["璧", "𤩹"],
+        ["筐", "筺"],
+        ["蚟", "𧉣"],
+        ["閏", "閠"],
+        ["飪", "𩚽"],
+        ["鳿", "𩿱"],
+        ["㓘", "𤥔"],
+        ["㻗", "𤦅"],
+        ["㼁", "𤩺"],
+        ["𠾽", "𡀊"],
+        ["𡉠", "𡊩"],
+        ["𤣔", "𤣗"],
+        ["𤦂", "𤦒"],
+        ["𤫊", "𩆜"],
+        ["𨙼", "𨚝"]
+      ]
+    },
+    "255": { "components": ["朮", "𣎳"], "disunified": [["朮", "𣎳"]] },
+    "256": {
+      "components": ["友", "犮", "叐"],
+      "disunified": [
+        ["友", "犮"],
+        ["妭", "𡛀"],
+        ["盋", "𥁊"],
+        ["翇", "𦐓"],
+        ["胈", "𦙓"],
+        ["苃", "茇"],
+        ["鮁", "𩵼"],
+        ["㧞", "𢬌"],
+        ["𢇬", "𢇷"]
+      ]
+    },
+    "270": {
+      "components": ["巛", "𡿧"],
+      "disunified": [
+        ["巛", "𡿧"],
+        ["淄", "湽"],
+        ["錙", "鍿"],
+        ["𧇄", "𧇕"]
+      ]
+    },
+    "275a": { "components": ["虫", "䖝"], "disunified": [] },
+    "283": { "components": ["少", "𣥂"], "disunified": [["少", "𣥂"]] },
+    "292": {
+      "components": ["員", "貟"],
+      "disunified": [
+        ["傊", "𠋏"],
+        ["員", "貟"],
+        ["塤", "𡎖"],
+        ["鶰", "𪃰"],
+        ["𧶀", "𧶊"],
+        ["𩆹", "𩇂"],
+        ["𤠔", "𪻅"]
+      ]
+    },
+    "298o": { "components": ["屰", "𭁄"], "disunified": [] },
+    "298u": { "components": ["𰕎"], "disunified": [] },
+    "298v": { "components": ["辜"], "disunified": [] },
+    "298w": { "components": ["𦉍", "罌", "⿱䀠瓦", "甖", "䀠", "賏"], "disunified": [] },
+    "298x": { "components": ["埀"], "disunified": [] },
+    "298y": { "components": ["⿰亻丨", "亻"], "disunified": [] },
+    "298z": { "components": ["專"], "disunified": [] },
+    "298za": { "components": ["來"], "disunified": [] },
+    "298zc": { "components": ["康", "𥹺"], "disunified": [] },
+    "307c": { "components": ["⿱艹⿰⬚⬚", "⿰⬚⿱艹⬚"], "disunified": [] },
+    "307e": { "components": ["⿱雨⿰⬚⬚", "⿰⬚⿱雨⬚"], "disunified": [] },
+    "307f": { "components": ["⿱𥫗⿰⬚⬚", "⿰⬚⿱𥫗⬚"], "disunified": [] },
+    "312": {
+      "components": ["土", "士"],
+      "disunified": [
+        ["凷", "𠙽"],
+        ["吉", "𠮷"],
+        ["土", "士"],
+        ["垚", "壵"],
+        ["墫", "壿"],
+        ["壯", "𡉟"],
+        ["志", "𢖽"],
+        ["扗", "𢩿"],
+        ["㐊", "㐋"],
+        ["㽵", "𤴶"],
+        ["𧺑", "𧺔"]
+      ]
+    },
+    "312a": { "components": ["吉", "𠮷"], "disunified": [] },
+    "312d": { "components": ["⿱𣪊⬚", "⿹𣪊⬚"], "disunified": [] },
+    "312e": { "components": ["未", "末"], "disunified": [] },
+    "326": {
+      "components": ["丏", "丐"],
+      "disunified": [
+        ["丏", "丐"],
+        ["髩", "𩬆"],
+        ["䞛", "𧺪"],
+        ["𡜷", "𡝏"],
+        ["𡧍", "𡧎"],
+        ["𡪛", "𧶎"],
+        ["𢗔", "𢗙"],
+        ["𣴩", "𣵈"],
+        ["𧉄", "𧉝"]
+      ]
+    },
+    "333a": {
+      "components": ["禀", "稟"],
+      "disunified": [
+        ["凛", "凜"],
+        ["壈", "𡒄"],
+        ["廩", "廪"],
+        ["懍", "懔"],
+        ["檁", "檩"],
+        ["燣", "燷"],
+        ["癛", "癝"],
+        ["禀", "稟"],
+        ["𡀀", "𡀫"],
+        ["𨎹", "𨎺"]
+      ]
+    },
+    "336": {
+      "components": ["釆", "采"],
+      "disunified": [
+        ["宷", "寀"],
+        ["釆", "采"],
+        ["䎹", "𦖗"],
+        ["𠀭", "𤔁"],
+        ["𥹄", "𨤐"]
+      ]
+    },
+    "340": { "components": ["乙", "𠃉"], "disunified": [["乙", "𠃉"]] },
+    "343a": { "components": ["卩", "阝"], "disunified": [] },
+    "345": {
+      "components": ["巟", "㐬"],
+      "disunified": [
+        ["巟", "㐬"],
+        ["鯍", "𩶶"],
+        ["䀮", "𥆨"],
+        ["𢂙", "𢂠"],
+        ["𥿼", "𦀠"],
+        ["𧧢", "𧨆"]
+      ]
+    },
+    "346": { "components": ["凡", "丸"], "disunified": [["丸", "凡"]] },
+    "352c": { "components": ["⿳亡罒⿲月⬚丸", "⿳𠫓罒⿲月⬚丸"], "disunified": [] },
+    "354b": {
+      "components": ["尢", "兀", "九", "尣", "元", "兄"],
+      "disunified": [
+        ["兀", "尢"],
+        ["卼", "尯"],
+        ["尬", "𡯓"],
+        ["尰", "𡰁"],
+        ["尳", "𡰅"],
+        ["㞊", "𥚋"],
+        ["䲫", "𡰎"],
+        ["𠚯", "𡯇"],
+        ["𡰝", "𡰞"],
+        ["𡵈", "𡵉"],
+        ["𦬂", "𦬍"],
+        ["𩱽", "𩲄"],
+        ["九", "尢"],
+        ["尬", "𠆷"],
+        ["尳", "𩨔"],
+        ["旭", "𡯙"],
+        ["頄", "𡯺"],
+        ["𠄁", "𡯾"],
+        ["𠠵", "𡯄"],
+        ["𡯎", "𢒂"],
+        ["𡯥", "𧈤"],
+        ["𡰎", "𩾛"],
+        ["𧗝", "𧗢"]
+      ]
+    },
+    "354c": { "components": ["⿱大干", "𭑃", "⿱大𰀁", "𡗢"], "disunified": [] },
+    "354d": { "components": ["爪", "瓜", "𤓰"], "disunified": [] },
+    "354f": { "components": ["鬲", "𮫙"], "disunified": [] },
+    "354g": { "components": ["弓", "𠔃"], "disunified": [] },
+    "354h": { "components": ["達", "𨔶", "逹"], "disunified": [] },
+    "354i": { "components": ["䂓", "規"], "disunified": [] },
+    "355": {
+      "components": ["皀", ""],
+      "disunified": [
+        ["即", "卽"],
+        ["哏", "唣"],
+        ["根", "梍", "梎"],
+        ["槩", "㮣"],
+        ["泿", "𣴡"],
+        ["𣢣", "𣢼"]
+      ]
+    },
+    "363": {
+      "components": ["丬", "爿"],
+      "disunified": [
+        ["丬", "爿"],
+        ["酱", "𨡓"],
+        ["𠬧", "𤕭"],
+        ["𢈧", "𢉎"]
+      ]
+    },
+    "368": {
+      "components": ["业"],
+      "disunified": [
+        ["㗼", "𡁖"],
+        ["𩑃", "𩑄"]
+      ]
+    },
+    "373": { "components": ["彐", "彑"], "disunified": [["彛", "彜"]] },
+    "374": { "components": ["寽", "⿳爫丿寸"], "disunified": [] },
+    "376": {
+      "components": ["甾", "畄", "𠚋"],
+      "disunified": [
+        ["巢", "巣"],
+        ["甾", "畄"]
+      ]
+    },
+    "382": {
+      "components": ["⿰⬚冒", "⿰⬚冒", "⿰⬚冐"],
+      "disunified": [
+        ["冒", "冐"],
+        ["媢", "𡝭"],
+        ["帽", "㡌"],
+        ["𤊻", "焨"],
+        ["瑁", "𤦛"],
+        ["艒", "䑵"],
+        ["㪞", "𢽢"],
+        ["㴘", "𣶀"],
+        ["𢝌", "𢛡"],
+        ["𣔺", "𣓍"],
+        ["𩐲", "𩐯"]
+      ]
+    },
+    "390": {
+      "components": ["缶", "𦈢", "𬼉"],
+      "disunified": [
+        ["卸", "缷"],
+        ["摇", "𢳸"],
+        ["欫", "缼"],
+        ["珤", "𤥖"],
+        ["磘", "𥕬"],
+        ["祹", "𥚬"],
+        ["缶", "𦈢"],
+        ["罅", "𦉑"],
+        ["罎", "𦉡"],
+        ["衘", "䘖"],
+        ["醄", "𨡒"],
+        ["㗸", "𠾑"],
+        ["𤮫", "𤮬"],
+        ["𦉋", "𦉌"],
+        ["𩛒", "𩛕"],
+        ["𩝓", "𩝩"],
+        ["𩢿", "𩣜"]
+      ]
+    },
+    "394": { "components": ["函"], "disunified": [] },
+    "397b": { "components": ["歹", "歺"], "disunified": [] },
+    "398": {
+      "components": ["吅", "⿴口丨"],
+      "disunified": [
+        ["品", "𠯮"],
+        ["單", "𠦤"],
+        ["𧙬", "𧚾"]
+      ]
+    },
+    "402a": { "components": ["罒", "𦉪", "罓"], "disunified": [] },
+    "411": { "components": ["⿲人⬚人", "⿲口⬚口", "⿲厶⬚厶", "⿲人⬚口", "⿲口⬚厶", "⿲厶⬚人", "⿲人⬚厶", "⿲口⬚人", "⿲厶⬚口"], "disunified": [] },
+    "412": { "components": ["乎", "𠂠"], "disunified": [] },
+    "417": { "components": ["⿱⬚月", "⿱⬚肉"], "disunified": [] },
+    "418": { "components": ["眉", "𭕘", "睂"], "disunified": [] },
+    "420": { "components": ["𦙃", "⿱⿺𠃊口目"], "disunified": [] },
+    "422": { "components": ["朿", "束"], "disunified": [] },
+    "427a": { "components": ["夘", "卯"], "disunified": [] },
+    "428": {
+      "components": ["久", "乆"],
+      "disunified": [
+        ["汣", "𣲄"],
+        ["畞", "𤱑"],
+        ["𥤯", "𥤳"]
+      ]
+    },
+    "429": { "components": ["⿱八夂", "⿱小又"], "disunified": [] },
+    "431": { "components": ["⿳一八个", "𣎴"], "disunified": [] },
+    "435": { "components": ["⿱上⬚", "⿱匕⬚", "⿱⿺乚二⬚"], "disunified": [] },
+    "438": { "components": ["凹"], "disunified": [] },
+    "445": { "components": ["⿱死⬚", "⿱夗⬚"], "disunified": [] },
+    "453": { "components": ["氐", "𰚷", "弖", "𢆰"], "disunified": [] },
+    "457": { "components": ["解", "觧"], "disunified": [] },
+    "458": { "components": ["翏"], "disunified": [] },
+    "460": { "components": ["易", "昜"], "disunified": [] },
+    "461": { "components": ["虖", "𧆠"], "disunified": [] },
+    "467": { "components": ["旨", "𣅀"], "disunified": [] },
+    "468": { "components": ["肉", "𠕎", "𮌇", "⿴囗仌"], "disunified": [] },
+    "469": { "components": ["史", "㕜"], "disunified": [] },
+    "470": { "components": ["丮", "𢩦", "𠃨"], "disunified": [] },
+    "471": { "components": ["奈", "柰", "𥘾"], "disunified": [] },
+    "476": { "components": ["蟸", "蠡"], "disunified": [] },
+    "478": { "components": ["忄", "巾"], "disunified": [] },
+    "479": { "components": ["朋", "⿰月习"], "disunified": [] },
+    "480": { "components": ["蒲"], "disunified": [] },
+    "484": { "components": ["𣬉"], "disunified": [] },
+    "485": { "components": ["隷", "隸", "𨽻", "𨽾", "𫕙", "𨽹"], "disunified": [] },
+    "486": { "components": ["虍", "𭅰", "𮓗", "𭅯", "𬻉"], "disunified": [] },
+    "487": { "components": ["兜", "兠"], "disunified": [] },
+    "488": { "components": ["老", "𦒳"], "disunified": [] },
+    "489": { "components": ["叚", "𫨻"], "disunified": [] },
+    "490": { "components": ["莽", "莾"], "disunified": [] },
+    "491": { "components": ["彝", "𢑱", "𢑴", "彛"], "disunified": [] },
+    "492": { "components": ["鼎", "𣇓", "𪔂"], "disunified": [] },
+    "493": { "components": ["离", "𮂬"], "disunified": [] },
+    "494": { "components": ["𣳾", "𭜮"], "disunified": [] },
+    "495": { "components": ["囟", "𦥓", "𠚁", "⿱人凶", "⿱八⿶凵人", "𲘟"], "disunified": [] },
+    "496a": { "components": ["𢽠"], "disunified": [] },
+    "496b": { "components": ["𢽃"], "disunified": [] }
+  }
+}
