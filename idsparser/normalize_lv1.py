@@ -192,9 +192,7 @@ def _merge_suffixes(
     return ",".join(parts)
 
 
-def _normalise_column(
-    tree_sufs: list[tuple[str, str]], char_total_unique_trees: int, char: str = ""
-) -> list[str]:
+def _normalise_column(tree_sufs: list[tuple[str, str]], char_total_unique_trees: int, char: str = "") -> list[str]:
     """Normalise a column of (tree, suffix) pairs."""
     groups: dict[str, set[str]] = {}
     for tree, suf in tree_sufs:
@@ -205,9 +203,7 @@ def _normalise_column(
     single_group = tree_alone and char_total_unique_trees == 1
 
     for tree, sufs in groups.items():
-        merged = _merge_suffixes(
-            sufs, single_group=single_group, tree_alone=tree_alone, tree=tree, char=char
-        )
+        merged = _merge_suffixes(sufs, single_group=single_group, tree_alone=tree_alone, tree=tree, char=char)
         out.append(f"{tree}({merged})" if merged else tree)
     return out
 
@@ -669,9 +665,7 @@ def try_rebracket(node: IDSComposite, db: IDSDB, *, cross_operator: bool = False
             continue
 
         if node_op == child_op:
-            for alt in _rebracket_3(
-                atoms, rev_idx, node_op, child_op, bracket_param=node.bracket_param
-            ):
+            for alt in _rebracket_3(atoms, rev_idx, node_op, child_op, bracket_param=node.bracket_param):
                 s = _node_to_tree_str(alt)
                 if s not in seen:
                     seen.add(s)
@@ -752,9 +746,7 @@ def _load_ids_db() -> IDSDB:
     return _ids_db
 
 
-def _apply_rebracketing(
-    pairs: list[list[tuple[str, str, bool]]], char: str
-) -> list[list[tuple[str, str]]]:
+def _apply_rebracketing(pairs: list[list[tuple[str, str, bool]]], char: str) -> list[list[tuple[str, str]]]:
     """Generate rebracketed alternatives from RAW stripped trees.
 
     Returns the original columns plus an extra column with rebracketed
@@ -824,7 +816,7 @@ def normalise_text(lv0_text: str) -> str:
     """Normalise lv0 IDS text → lv1 text.
 
     The result is produced purely from the lv0 data, the IWDS UCV table,
-    and ``yi_bai_rules.json`` overrides.  No reference files are consulted.
+    and ``extra_lv1.json`` overrides.  No reference files are consulted.
     """
     out_lines: list[str] = []
     for line in lv0_text.splitlines():

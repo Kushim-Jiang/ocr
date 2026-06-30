@@ -157,7 +157,7 @@ class UCVRules:
 
     * ``ucv_canonical.json`` — canonical forms chosen for each IWDS UCV
       group, annotated with the UCV entry id.
-    * ``yi_bai_rules.json`` — project-specific variant preferences that are
+    * ``extra_lv1.json`` — project-specific variant preferences that are
       not covered by the IWDS UCV table.
     """
 
@@ -180,7 +180,7 @@ class UCVRules:
         self._load_canonical(Path(canonical_path))
 
         if yibai_path is None:
-            yibai_path = Path(__file__).resolve().parent / "data" / "yi_bai_rules.json"
+            yibai_path = Path(__file__).resolve().parent / "data" / "extra_lv1.json"
         self._load_yibai(Path(yibai_path))
 
     def _load_canonical(self, path: Path) -> None:
