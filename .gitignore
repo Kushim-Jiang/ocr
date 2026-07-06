@@ -4,6 +4,10 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+temp/
+data/
+data_fonts/
+checkpoints/
 
 # Testing
 .pytest_cache/
@@ -26,3 +30,4 @@ Thumbs.db
 .env
 venv/
 .venv/
+training_log.jsonl

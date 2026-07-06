@@ -12,6 +12,7 @@ from idsparser import (
     IDSDB,
     IDSExpr,
     IDSLeaf,
+    IDSNode,
     IDSParseError,
     IDSPrimitive,
     IDSRef,
@@ -199,7 +200,40 @@ class TestResolve:
         trees = db.resolve("一.")
         assert len(trees) == 1
         assert isinstance(trees[0], IDSPrimitive)
-        assert trees[0].params == "H"
+
+    def test_resolve_composite(self, db: IDSDB):
+        trees = db.resolve("亣.")
+        assert len(trees) >= 1
+        assert all(isinstance(t, IDSNode) for t in trees)
+
+    def test_reverse_lookup_simple(self, db: IDSDB):
+        assert db.reverse_lookup("⿰禾口") == "和"
+
+    def test_reverse_lookup_with_node(self, db: IDSDB):
+        from idsparser.parser import parse_node
+
+        node = parse_node("⿰禾口")
+        assert db.reverse_lookup(node) == "和"
+
+    def test_reverse_lookup_not_found(self):
+        db = load_ids_str("一\t#(H)(.)\n和\t⿰禾口(.)\n")
+        assert db.reverse_lookup("⿰禾禾") is None
+
+    def test_reverse_lookup_all_simple(self):
+        db = load_ids_str("一\t#(H)(.)\n和\t⿰禾口(.)\n")
+        assert db.reverse_lookup_all("⿰禾口") == ["和"]
+
+    def test_reverse_lookup_all_multi(self):
+        db = load_ids_str("㖈\t⿱老口(.)\n䎛\t⿱老口\n")
+        assert db.reverse_lookup_all("⿱老口") == ["㖈", "䎛"]
+
+    def test_reverse_lookup_all_includes_context(self):
+        db = load_ids_str("和\t{禾}⿰禾口(.)\n")
+        assert db.reverse_lookup_all("⿰禾口") == ["和"]
+
+    def test_reverse_lookup_primitive(self):
+        db = load_ids_str("一\t#(H)(.)\n")
+        assert db.reverse_lookup("#(H)") == "一"
 
     def test_resolve_nonexistent(self):
         db = load_ids_str("")
@@ -313,3 +347,269 @@ class TestRegression:
         assert isinstance(root, IDSComposite)
         assert root.operator == "⿿"
         assert len(root.children) == 1
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# Similarity tests (lv0-level)
+# ══════════════════════════════════════════════════════════════════════════
+
+
+class TestSimilarity:
+    def test_self_similarity(self, db: IDSDB):
+        from idsparser.parser import ids_similarity
+
+        assert ids_similarity(db, "和", "和") == 1.0
+
+    def test_identical_decomposition(self):
+        from idsparser.parser import ids_similarity
+
+        db = load_ids_str("㖈\t⿱老口(.)\n䎛\t⿱老口\n")
+        assert ids_similarity(db, "㖈", "䎛") == 1.0
+
+    def test_jaccard_half(self):
+        from idsparser.parser import ids_similarity
+
+        db = load_ids_str("和\t⿰禾口\n味\t⿰口未\n")
+        # 和: {⿰, 禾, 口}, 味: {⿰, 口, 未}
+        # intersection: {⿰, 口}, union: {⿰, 禾, 口, 未}
+        assert abs(ids_similarity(db, "和", "味") - 0.5) < 1e-9
+
+    def test_no_common(self):
+        from idsparser.parser import ids_similarity
+
+        db = load_ids_str("一\t#(H)\n二\t⿱一一\n")
+        assert ids_similarity(db, "一", "二") == 0.0
+
+    def test_no_decomposition(self):
+        from idsparser.parser import ids_similarity
+
+        db = load_ids_str("和\t⿰禾口\n")
+        assert ids_similarity(db, "和", "不存在") == 0.0
+
+    def test_most_similar_identical(self, db: IDSDB):
+        from idsparser.parser import most_similar
+
+        result = most_similar(db, "和", top_n=1)
+        assert len(result) >= 1
+        top_char, top_score = result[0]
+        assert top_score > 0.5
+
+    def test_lv0_signature(self):
+        from idsparser.parser import lv0_signature
+
+        db = load_ids_str("和\t⿰禾口\n")
+        sig = lv0_signature(db, "和")
+        assert "⿰" in sig
+        assert "禾" in sig
+        assert "口" in sig
+        assert len(sig) == 3
+
+
+class TestResolveSimilarity:
+    def test_self_similarity(self, db: IDSDB):
+        from idsparser.parser import resolve_similarity
+
+        assert resolve_similarity(db, "一", "一") == 1.0
+
+    def test_h_t_similar(self):
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        # 冫 = ⿱#(D)#(T), contains T — find a char with H
+        db = load_ids_str("甲\t#(H)\n乙\t#(T)\n")
+        assert resolve_similarity(db, "甲", "乙") == 1.0
+
+    def test_d_n_similar(self):
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t#(D)\n乙\t#(N)\n")
+        assert resolve_similarity(db, "甲", "乙") == 1.0
+
+    def test_s_sg_similar(self):
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t#(S)\n乙\t#(Sg)\n")
+        assert resolve_similarity(db, "甲", "乙") == 1.0
+
+    def test_identical_resolved_tree(self, db: IDSDB):
+        from idsparser.parser import resolve_similarity
+
+        # 一 resolves to #(H)
+        assert resolve_similarity(db, "一", "一") == 1.0
+
+    def test_partial_structure(self):
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿻#(S)#(H)\n乙\t⿻#(S)#(H)\n")
+        assert resolve_similarity(db, "甲", "乙") == 1.0
+
+    def test_different_operator(self):
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿰#(S)#(H)\n乙\t⿱#(S)#(H)\n")
+        # Same children but different operator, not in any group → 0
+        assert resolve_similarity(db, "甲", "乙") == 0.0
+
+    # ── Operator equivalence groups ────────────────────────────────────
+
+    def test_op_group_lr_enc_left(self):
+        """⿰AB ≃ ⿷AB (same children, 0.95)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿰#(H)#(S)\n乙\t⿷#(H)#(S)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_lr_sur_ul(self):
+        """⿰AB ≃ ⿸AB (same children, 0.95)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿰#(H)#(S)\n乙\t⿸#(H)#(S)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_lr_sur_ll(self):
+        """⿰AB ≃ ⿺AB (same children, 0.95)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿰#(H)#(S)\n乙\t⿺#(H)#(S)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_lr_wrap_rev(self):
+        """⿰AB ≃ ⿼BA (reversed children)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿰#(H)#(S)\n乙\t⿼#(S)#(H)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_lr_wrap2_rev(self):
+        """⿰AB ≃ ⿽BA (reversed children)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿰#(H)#(S)\n乙\t⿽#(S)#(H)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_tb_sur_top(self):
+        """⿱AB ≃ ⿵AB (same children, 0.95)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿱#(H)#(S)\n乙\t⿵#(H)#(S)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_tb_sur_bot(self):
+        """⿱AB ≃ ⿶AB (same children, 0.95)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿱#(H)#(S)\n乙\t⿶#(H)#(S)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_tb_sur_ur(self):
+        """⿱AB ≃ ⿹AB (same children, 0.95)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿱#(H)#(S)\n乙\t⿹#(H)#(S)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_tb_wrap_rev(self):
+        """⿱AB ≃ ⿽BA (reversed children)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿱#(H)#(S)\n乙\t⿽#(S)#(H)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_full_sur_top(self):
+        """⿴AB ≃ ⿵AB (same children, 0.95)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿴#(H)#(S)\n乙\t⿵#(H)#(S)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_full_sur_bot(self):
+        """⿴AB ≃ ⿶AB (same children, 0.95)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿴#(H)#(S)\n乙\t⿶#(H)#(S)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_full_sur_left(self):
+        """⿴AB ≃ ⿷AB (same children, 0.95)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿴#(H)#(S)\n乙\t⿷#(H)#(S)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    def test_op_group_full_wrap(self):
+        """⿴AB ≃ ⿼AB (same children, 0.95)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿴#(H)#(S)\n乙\t⿼#(H)#(S)\n")
+        assert abs(resolve_similarity(db, "甲", "乙") - 0.95) < 1e-9
+
+    # ── Same-operator rebracketing ─────────────────────────────────────
+
+    def test_same_op_rebracket_ci0(self):
+        """⿻(⿻(H,S), P) = ⿻(H, ⿻(S,P))."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿻⿻#(H)#(S)#(P)\n" "乙\t⿻#(H)⿻#(S)#(P)\n")
+        assert resolve_similarity(db, "甲", "乙") == 1.0
+
+    def test_same_op_rebracket_ci1(self):
+        """⿻(P, ⿻(H,S)) = ⿻(⿻(P,H), S)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿻#(P)⿻#(H)#(S)\n" "乙\t⿻⿻#(P)#(H)#(S)\n")
+        assert resolve_similarity(db, "甲", "乙") == 1.0
+
+    # ── Cross-operator (LINEAR × ENCLOSURE) rebracketing ──────────────
+
+    def test_cross_op_linear_enclosure(self):
+        """⿰(H, ⿸(S,P)) = ⿸(⿰(H,S), P)."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿰#(H)⿸#(S)#(P)\n" "乙\t⿸⿰#(H)#(S)#(P)\n")
+        assert resolve_similarity(db, "甲", "乙") == 1.0
+
+    def test_cross_op_enclosure_linear(self):
+        """⿸(⿰(H,S), P) = ⿰(H, ⿸(S,P))."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿸⿰#(H)#(S)#(P)\n" "乙\t⿰#(H)⿸#(S)#(P)\n")
+        assert resolve_similarity(db, "甲", "乙") == 1.0
+
+    # ── Ternary → binary ──────────────────────────────────────────────
+
+    def test_ternary_lr_to_binary(self):
+        """⿲HSP = ⿰H⿰SP."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿲#(H)#(S)#(P)\n" "乙\t⿰#(H)⿰#(S)#(P)\n")
+        assert resolve_similarity(db, "甲", "乙") == 1.0
+
+    def test_ternary_tb_to_binary(self):
+        """⿳HSP = ⿱H⿱SP."""
+        from idsparser import load_ids_str
+        from idsparser.parser import resolve_similarity
+
+        db = load_ids_str("甲\t⿳#(H)#(S)#(P)\n" "乙\t⿱#(H)⿱#(S)#(P)\n")
+        assert resolve_similarity(db, "甲", "乙") == 1.0

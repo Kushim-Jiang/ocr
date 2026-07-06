@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from .parser import IDSNode, parse_node, parse_node_with_pos
+from .parser import IDSNode, parse_node, parse_node_with_pos, _node_to_tree_str
 
 
 @dataclass(frozen=True)
@@ -24,20 +24,6 @@ class UCVGroup:
     level: int | None  # 1 or 2 for unifiable; None for not-unifiable
     components: tuple[str, ...]  # string forms, e.g. ("壬", "王", "𡈼")
     disunified: tuple[tuple[str, ...], ...]  # exception groups
-
-
-def _node_to_str(node: IDSNode) -> str:
-    """Render an IDS node to its tree string (no suffix, no context)."""
-    from .parser import IDSComposite, IDSLeaf
-
-    if isinstance(node, IDSLeaf):
-        return node.char
-    if isinstance(node, IDSComposite):
-        result = node.operator
-        if node.bracket_param:
-            result += f"[{node.bracket_param}]"
-        return result + "".join(_node_to_str(c) for c in node.children)
-    return str(node)
 
 
 def _split_components(text: str) -> list[str]:
@@ -279,6 +265,6 @@ class UCVRules:
         """Apply UCV substitutions to a tree string and return the result."""
         try:
             node = parse_node(tree_str)
-            return _node_to_str(self.substitute(node, level))
+            return _node_to_tree_str(self.substitute(node, level))
         except Exception:
             return tree_str

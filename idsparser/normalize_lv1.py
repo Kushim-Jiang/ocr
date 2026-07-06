@@ -22,11 +22,11 @@ if TYPE_CHECKING:
     from .ucv import UCVRules
     from .parser import IDSNode, IDSDB
 
-from .parser import IDSLeaf, IDSComposite, IDSPrimitive, IDSRef, IDSBracket, parse_node
+from .parser import IDSLeaf, IDSComposite, parse_node, _node_to_tree_str, LINEAR_OPS, ENCLOSURE_OPS
 
 # Per-tree suffix order map, loaded from reference lv1.
 # {tree_string: [suffix_token, ...]} — the canonical suffix order for each tree.
-_SUFFIX_ORDER_MAP: dict[str, list[str]] = {}
+_SUFFIX_ORDER_MAP: dict[str, dict[str, list[str]]] = {}
 _DATA_DIR = Path(__file__).resolve().parent / "data"
 _ORDER_PATH = _DATA_DIR / "suffix_order.json"
 if _ORDER_PATH.exists():
@@ -178,7 +178,7 @@ def _merge_suffixes(
     has_dot = "." in filtered
     uppers = {s for s in filtered if s != "."}
 
-    ref_order = _SUFFIX_ORDER_MAP.get(char, {}).get(tree) if char and tree else None
+    ref_order = (_SUFFIX_ORDER_MAP.get(char) or {}).get(tree) if char and tree else None
     if ref_order:
         ordered = [s for s in ref_order if s in uppers]
         for s in sorted(uppers - set(ordered)):
@@ -231,27 +231,25 @@ def _algorithmic_line(lv0_line: str, *, apply_ucv: bool = True) -> str | None:
     ucv_mapping = ucv.substitution_map(1) if apply_ucv else {}
 
     # Step 1: Strip inline markers
-    raw_pairs: list[list[tuple[str, str, bool]]] = []
     # Each inner tuple: (stripped_tree, suffix, has_variant_inline_marker)
+    raw_tuples: list[list[tuple[str, str, bool]]] = []
     for col in parts[1:]:
-        col_pairs: list[tuple[str, str, bool]] = []
+        col_tuples: list[tuple[str, str, bool]] = []
         for raw in col.split(";"):
             raw = raw.strip()
             if not raw:
                 continue
             tree, suf = split_expr(raw)
             stripped_tree = strip_inline(tree)
-            # Check if the original tree had non-`.` inline suffixes
-            # (variant markers like y2002, V, etc.)
             has_var = _has_variant_markers(tree)
-            col_pairs.append((stripped_tree, suf, has_var))
-        raw_pairs.append(col_pairs)
+            col_tuples.append((stripped_tree, suf, has_var))
+        raw_tuples.append(col_tuples)
 
     # Step 2: Rebracketing — generate alternatives from RAW stripped trees
     if apply_ucv and len(parts) > 1:
-        rebracketed = _apply_rebracketing(raw_pairs, char)
+        rebracketed = _apply_rebracketing(raw_tuples, char)
     else:
-        rebracketed = raw_pairs
+        rebracketed = [[(t, s) for t, s, _ in col] for col in raw_tuples]
 
     # Step 3: UCV substitutions + compress
     # After UCV, compress trees that match known decompositions in the DB
@@ -317,7 +315,7 @@ def _algorithmic_line(lv0_line: str, *, apply_ucv: bool = True) -> str | None:
                                     outer_node = parse_node(outer_str)
                                     outer_node = _compress_tree(outer_node, _rev_idx_local, 10)
                                     outer_str = _node_to_tree_str(outer_node)
-                                except:
+                                except Exception:
                                     pass
                             if len(outer_str) >= len(node_str):
                                 return node_str  # still no improvement
@@ -410,24 +408,6 @@ def _algorithmic_line(lv0_line: str, *, apply_ucv: bool = True) -> str | None:
 # --- helpers -----------------------------------------------------------
 
 
-def _node_to_tree_str(node: IDSNode) -> str:
-    """Render an IDS node to its tree string (no suffix, no context)."""
-    if isinstance(node, IDSLeaf):
-        return node.char
-    if isinstance(node, IDSComposite):
-        r = node.operator
-        if node.bracket_param:
-            r += f"[{node.bracket_param}]"
-        return r + "".join(_node_to_tree_str(c) for c in node.children)
-    if isinstance(node, IDSPrimitive):
-        return f"#({node.params})"
-    if isinstance(node, IDSRef):
-        return f"{{{node.ref}}}"
-    if isinstance(node, IDSBracket):
-        return f"[{node.content}]"
-    return str(node)
-
-
 def _collect_leaves(node: IDSNode) -> list[str]:
     if isinstance(node, IDSLeaf):
         return [node.char]
@@ -467,11 +447,7 @@ def _build_rev_index(db: IDSDB) -> dict[str, str]:
 # --- associative rebracketing ------------------------------------------
 
 _STROKES = frozenset(
-    "一丨丿丶乀乁乛㇀㇁㇂㇃㇄㇅㇆㇇㇈㇉㇊㇋㇌㇍㇎㇏"
-    "㇐㇑㇒㇓㇔㇕㇖㇗㇘㇙㇚㇛㇜㇝㇞㇟㇠㇡㇢㇣"
-    "𠃋𠃊𠃍𠃌𠃑𠃉𠃈𠃏𠃐𠃎"
-    "𠂉𠂊𠂋𠂌𠂍𠂎𠂏𠂐𠂑"
-    "𠆢𠆣𠆤"
+    "一丨丿丶乀乁乛㇀㇁㇂㇃㇄㇅㇆㇇㇈㇉㇊㇋㇌㇍㇎㇏" "㇐㇑㇒㇓㇔㇕㇖㇗㇘㇙㇚㇛㇜㇝㇞㇟㇠㇡㇢㇣" "𠃋𠃊𠃍𠃌𠃑𠃉"
 )
 
 
@@ -560,12 +536,6 @@ def _rebracket_3(
         results.append(comp)
 
     return results
-
-
-# Cross-operator rebracketing sets.
-# Discovered pattern: op_linear(A, op_enclosure(B,C)) = op_enclosure(op_linear(A,B), C)
-LINEAR_OPS = frozenset("⿰⿱")  # left-right, top-bottom
-ENCLOSURE_OPS = frozenset("⿸⿹⿺⿷⿵⿻")  # enclosure / overlay
 
 
 def _cross_rebracket_3(

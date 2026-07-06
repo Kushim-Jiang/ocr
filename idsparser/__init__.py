@@ -27,6 +27,10 @@ from .parser import (
     load_ids,
     load_ids_str,
     get_ids,
+    lv0_signature,
+    ids_similarity,
+    most_similar,
+    resolve_similarity,
 )
 
 __all__ = [
@@ -43,4 +47,8 @@ __all__ = [
     "load_ids_str",
     "get_ids",
     "normalise_text",
+    "lv0_signature",
+    "ids_similarity",
+    "most_similar",
+    "resolve_similarity",
 ]

@@ -5,8 +5,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from idsparser import load_ids, get_ids
-from idsparser.parser import (
+import pytest
+
+pytestmark = pytest.mark.skip(reason="Run directly via python -m tests.smoke_test")
+
+from idsparser import load_ids, get_ids  # noqa: E402
+from idsparser.parser import (  # noqa: E402
     IDSDB,
     IDSLeaf,
     IDSComposite,

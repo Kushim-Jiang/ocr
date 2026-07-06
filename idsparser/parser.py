@@ -193,6 +193,24 @@ class IDSComposite:
 IDSNode = IDSLeaf | IDSPrimitive | IDSRef | IDSBracket | IDSComposite
 
 
+def _node_to_tree_str(node: IDSNode) -> str:
+    """Render an IDS node to its tree string (no suffix, no context)."""
+    if isinstance(node, IDSLeaf):
+        return node.char
+    if isinstance(node, IDSComposite):
+        r = node.operator
+        if node.bracket_param:
+            r += f"[{node.bracket_param}]"
+        return r + "".join(_node_to_tree_str(c) for c in node.children)
+    if isinstance(node, IDSPrimitive):
+        return f"#({node.params})"
+    if isinstance(node, IDSRef):
+        return f"{{{node.ref}}}"
+    if isinstance(node, IDSBracket):
+        return f"[{node.content}]"
+    return str(node)
+
+
 @dataclass(frozen=True)
 class IDSExpr:
     """A single parsed IDS expression with its context and variant suffix.
@@ -379,6 +397,7 @@ class IDSDB:
     def __init__(self):
         # { "亣.": [IDSExpr(...)], "亣J": [IDSExpr(...)] }
         self._data: dict[str, list[IDSExpr]] = {}
+        self._cache_token: int = -1
 
     def add(self, char: str, expr: IDSExpr):
         """Add an expression for a character variant."""
@@ -420,6 +439,74 @@ class IDSDB:
 
     def __repr__(self) -> str:
         return f"IDSDB({len(self)} entries)"
+
+    # ── Reverse Lookup ────────────────────────────────────────────────
+
+    def _build_reverse_index(self) -> None:
+        """Build a cache mapping tree strings to their characters."""
+        base_chars: dict[str, list[str]] = {}
+        var_chars: dict[str, list[str]] = {}
+        for key, exprs in self._data.items():
+            is_base = key.endswith("*") or key.endswith(".")
+            for expr in exprs:
+                char = key[: -len(expr.suffix)] if expr.suffix else key[:-1]
+                ts = _node_to_tree_str(expr.node)
+                target = base_chars if is_base else var_chars
+                if char not in target.get(ts, []):
+                    target.setdefault(ts, []).append(char)
+
+        idx: dict[str, list[str]] = {}
+        for ts in base_chars.keys() | var_chars.keys():
+            seen: set[str] = set()
+            ordered: list[str] = []
+            for c in base_chars.get(ts, []) + var_chars.get(ts, []):
+                if c not in seen:
+                    seen.add(c)
+                    ordered.append(c)
+            idx[ts] = ordered
+        self._reverse_index = idx
+
+    def reverse_lookup(self, tree: str | IDSNode) -> str | None:
+        """Return the character whose lv0 decomposition equals *tree*.
+
+        If multiple characters share the same decomposition, the first
+        base-form character is returned.  Use ``reverse_lookup_all`` to
+        retrieve every match.
+
+        Parameters
+        ----------
+        tree : str | IDSNode
+            An IDS tree such as ``"⿰禾口"`` or an already parsed ``IDSNode``.
+
+        Returns
+        -------
+        str | None
+            The character represented by *tree* (e.g. ``"和"``), or ``None``.
+        """
+        chars = self.reverse_lookup_all(tree)
+        return chars[0] if chars else None
+
+    def reverse_lookup_all(self, tree: str | IDSNode) -> list[str]:
+        """Return all characters whose lv0 decomposition equals *tree*.
+
+        Parameters
+        ----------
+        tree : str | IDSNode
+            An IDS tree such as ``"⿱老口"`` or an already parsed ``IDSNode``.
+
+        Returns
+        -------
+        list[str]
+            All characters matching *tree* (e.g. ``["㖈", "䎛"]``).
+        """
+        if isinstance(tree, str):
+            node = parse_node(tree)
+        else:
+            node = tree
+        tree_str = _node_to_tree_str(node)
+        if not hasattr(self, "_reverse_index") or self._reverse_index is None:
+            self._build_reverse_index()
+        return list(self._reverse_index.get(tree_str, []))
 
     # ── Recursive Resolution ───────────────────────────────────────────
 
@@ -596,3 +683,521 @@ def get_ids(db: IDSDB, key: str) -> dict[str, list[IDSExpr]]:
         return {key: result}
     # If not found, try getting all variants for the character
     return db.get_all(key)
+
+
+# ── Similarity (lv0-level) ────────────────────────────────────────────
+#
+# Two characters are visually similar if their lv0 decompositions share
+# many of the same components.  The "lv0 signature" of a character is
+# the set of everything its lv0 decomposition tree refers to:
+#
+#   • leaf CJK characters — the building-block characters
+#   • IDC operators (⿰, ⿱, …) — the structural arrangement
+#   • #(...) primitives — atomic strokes / shapes
+#   • {...} references — variant references
+#   • [...] bracket params — operator modifiers
+#
+# Similarity = Jaccard index of two signatures:
+#
+#     similarity = |Sₐ ∩ Sᵦ| / |Sₐ ∪ Sᵦ|
+#
+# A character shares 100 % of components with itself → 1.0.
+# Two characters with identical decompositions → 1.0.
+# Characters with no lv0 decomposition → 0.0 with anything.
+
+
+def _lv0_signature(node: IDSNode) -> set[str]:
+    """Extract all lv0 atoms from an IDS tree node.
+
+    Returns the set of everything the node refers to at lv0 level:
+    component characters, operators, primitives, references, brackets.
+    """
+    sig: set[str] = set()
+    if isinstance(node, IDSLeaf):
+        sig.add(node.char)
+    elif isinstance(node, IDSComposite):
+        sig.add(node.operator)
+        for c in node.children:
+            sig.update(_lv0_signature(c))
+    elif isinstance(node, IDSPrimitive):
+        sig.add(f"#{node.params}")
+    elif isinstance(node, IDSRef):
+        sig.add(f"{{{node.ref}}}")
+    elif isinstance(node, IDSBracket):
+        sig.add(f"[{node.content}]")
+    return sig
+
+
+# Module-level caches keyed by (id(db), token).
+# _charsig:   (id, token) → {char → frozenset of lv0 atoms}
+# _sigchars:  (id, token) → {atom → frozenset of chars}
+_charsig: dict[tuple[int, int], dict[str, frozenset[str]]] = {}
+_sigchars: dict[tuple[int, int], dict[str, frozenset[str]]] = {}
+_next_sig_token: int = 0
+
+
+def _sig_db_key(db: IDSDB) -> tuple[int, int]:
+    """Cache key for *db* that survives id reuse after GC."""
+    global _next_sig_token
+    if db._cache_token == -1:
+        token = _next_sig_token
+        _next_sig_token += 1
+        db._cache_token = token
+    return (id(db), db._cache_token)
+
+
+def _ensure_sig_index(db: IDSDB) -> None:
+    """Build forward + reverse lv0 signature indexes."""
+    key = _sig_db_key(db)
+    if key in _charsig:
+        return
+    forward: dict[str, set[str]] = {}
+    reverse: dict[str, set[str]] = {}
+    for db_key, exprs in db._data.items():
+        # Strip ASCII suffix to recover the character
+        char = db_key
+        while len(char) > 1 and char[-1].isascii():
+            char = char[:-1]
+        for expr in exprs:
+            for atom in _lv0_signature(expr.node):
+                forward.setdefault(char, set()).add(atom)
+                reverse.setdefault(atom, set()).add(char)
+    _charsig[key] = {c: frozenset(s) for c, s in forward.items()}
+    _sigchars[key] = {a: frozenset(cs) for a, cs in reverse.items()}
+
+
+def _cs(db: IDSDB) -> dict[str, frozenset[str]]:
+    _ensure_sig_index(db)
+    return _charsig.get(_sig_db_key(db), {})
+
+
+def _sc(db: IDSDB) -> dict[str, frozenset[str]]:
+    _ensure_sig_index(db)
+    return _sigchars.get(_sig_db_key(db), {})
+
+
+def lv0_signature(db: IDSDB, char: str) -> frozenset[str]:
+    """Return the lv0 signature of *char* — the set of all lv0 atoms
+    (components, operators, primitives) in its decompositions.
+
+    Parameters
+    ----------
+    db : IDSDB
+    char : str
+        A single CJK character.
+
+    Returns
+    -------
+    frozenset[str]
+        The lv0 atoms for *char* (empty if no decomposition exists).
+    """
+    return _cs(db).get(char, frozenset())
+
+
+def ids_similarity(db: IDSDB, char_a: str, char_b: str) -> float:
+    """Compute lv0-level visual similarity between two characters.
+
+    Jaccard index of their lv0 signatures:
+
+    .. math::
+
+        sim(a, b) = \\frac{|S_a \\cap S_b|}{|S_a \\cup S_b|}
+
+    Parameters
+    ----------
+    db : IDSDB
+    char_a, char_b : str
+        Two CJK characters.
+
+    Returns
+    -------
+    float
+        Value in ``[0.0, 1.0]``.  ``1.0`` when identical or same lv0
+        decomposition.
+    """
+    if char_a == char_b:
+        return 1.0
+    sa = _cs(db).get(char_a, frozenset())
+    sb = _cs(db).get(char_b, frozenset())
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
+
+
+def most_similar(db: IDSDB, char: str, top_n: int = 10, min_score: float = 0.0) -> list[tuple[str, float]]:
+    """Return the *top_n* characters most similar to *char*.
+
+    Results are sorted by similarity descending, excluding *char* itself.
+
+    Parameters
+    ----------
+    db : IDSDB
+    char : str
+        The query character.
+    top_n : int
+        Maximum results (default 10).
+    min_score : float
+        Minimum similarity threshold.
+
+    Returns
+    -------
+    list[tuple[str, float]]
+        Pairs ``(character, similarity)``, highest first.
+    """
+    cs = _cs(db)
+    sig = cs.get(char, frozenset())
+    if not sig:
+        return []
+
+    sc = _sc(db)
+    candidates: set[str] = set()
+    for atom in sig:
+        candidates.update(sc.get(atom, set()))
+    candidates.discard(char)
+
+    scored: list[tuple[str, float]] = []
+    sb_cache: dict[str, frozenset[str]] = {}
+    for c in candidates:
+        sb = cs.get(c, frozenset())
+        sb_cache[c] = sb
+        if not sig or not sb:
+            continue
+        sim = len(sig & sb) / len(sig | sb)
+        if sim >= min_score:
+            scored.append((c, sim))
+
+    scored.sort(key=lambda x: (-x[1], x[0]))
+    return scored[:top_n]
+
+
+# ── Resolve-based tree similarity (stroke level) ──────────────────────
+#
+# Characters are resolved down to primitive strokes via resolve(), then
+# their resulting IDS trees are compared recursively.
+#
+# Stroke similarity groups:
+#   H ⟷ T    (horizontal 横 / rising 提)
+#   D ⟷ N    (dot 点 / slanted 捺)
+#   S ⟷ Sg   (vertical 竖 / vertical-with-hook 竖钩)
+#   All other primitives are only similar to themselves.
+#
+# Operator equivalence groups — different IDC operators can produce
+# visually similar arrangements:
+#
+#   ⿰AB  ≃  ⿷AB  ⿸AB  ⿺AB  ⿼BA  ⿽BA
+#   ⿱AB  ≃  ⿵AB  ⿶AB  ⿸AB  ⿹AB  ⿽BA
+#   ⿴AB  ≃  ⿵AB  ⿶AB  ⿷AB  ⿼AB
+#
+# ``reverse=True`` means the second operator's children are ordered
+# opposite to the first operator's (e.g. ⿰AB ≡ ⿼BA).
+
+# (op_a, op_b) → reverse_children_of_b
+_OP_SIMILAR: dict[tuple[str, str], bool] = {
+    # ⿰ left-right group
+    ("⿰", "⿷"): False,
+    ("⿰", "⿸"): False,
+    ("⿰", "⿺"): False,
+    ("⿰", "⿼"): True,
+    ("⿰", "⿽"): True,
+    # ⿱ top-bottom group
+    ("⿱", "⿵"): False,
+    ("⿱", "⿶"): False,
+    ("⿱", "⿸"): False,
+    ("⿱", "⿹"): False,
+    ("⿱", "⿽"): True,
+    # ⿴ full surround group
+    ("⿴", "⿵"): False,
+    ("⿴", "⿶"): False,
+    ("⿴", "⿷"): False,
+    ("⿴", "⿼"): False,
+}
+
+
+def _op_equivalent(op_a: str, op_b: str) -> tuple[bool, bool]:
+    """Check whether two operators are structurally equivalent.
+
+    Returns ``(True, reverse)`` if equivalent, where *reverse* means
+    *op_b*'s children should be reversed when comparing to *op_a*'s.
+    """
+    if op_a == op_b:
+        return True, False
+    # Check both directions
+    rev = _OP_SIMILAR.get((op_a, op_b))
+    if rev is not None:
+        return True, rev
+    rev = _OP_SIMILAR.get((op_b, op_a))
+    if rev is not None:
+        return True, rev
+    return False, False
+
+
+def _primitive_similarity(p1: str, p2: str) -> float:
+    """Similarity between two primitive stroke parameters."""
+    if p1 == p2:
+        return 1.0
+    key = frozenset({p1, p2})
+    if key == frozenset({"H", "T"}):
+        return 1.0
+    if key == frozenset({"D", "N"}):
+        return 1.0
+    if key == frozenset({"S", "Sg"}):
+        return 1.0
+    return 0.0
+
+
+def _tree_similarity(na: IDSNode, nb: IDSNode) -> float:
+    """Recursive tree similarity between two resolved IDS nodes.
+
+    * Primitive nodes → ``_primitive_similarity``
+    * Leaf nodes → identical char or not
+    * Composite nodes → same/equivalent operator, avg child similarities
+    * When the two operators are in the same user-specified equivalence
+      group but are different characters (e.g. ⿰ vs ⿷), a factor 0.95
+      is applied at that level.
+    * Different types → 0
+    """
+    if isinstance(na, IDSPrimitive) and isinstance(nb, IDSPrimitive):
+        return _primitive_similarity(na.params, nb.params)
+
+    if isinstance(na, IDSLeaf) and isinstance(nb, IDSLeaf):
+        return 1.0 if na.char == nb.char else 0.0
+
+    if isinstance(na, IDSComposite) and isinstance(nb, IDSComposite):
+        if len(na.children) != len(nb.children):
+            return 0.0
+        if not na.children:
+            return 1.0
+
+        # Check operator relationship
+        if na.operator == nb.operator:
+            eq, rev = True, False
+        else:
+            eq, rev = _op_equivalent(na.operator, nb.operator)
+
+        if not eq:
+            return 0.0
+
+        if rev:
+            children_b = tuple(reversed(nb.children))
+        else:
+            children_b = nb.children
+
+        total = sum(_tree_similarity(ca, cb) for ca, cb in zip(na.children, children_b))
+        child_avg = total / len(na.children)
+
+        # Apply penalty when operators are in the same group but different
+        if na.operator != nb.operator:
+            return 0.95 * child_avg
+        return child_avg
+
+    return 0.0
+
+
+# ── Equivalence theorems for tree similarity ─────────────────────────
+#
+# The codebase has several families of equivalence theorems that let
+# differently-grouped IDS trees represent the same visual arrangement.
+#
+# 1.  Same-operator rebracketing  (any binary op):
+#       op(op(A,B), C)  ≡  op(A, op(B,C))
+#
+# 2.  Cross-operator rebracketing  (LINEAR × ENCLOSURE):
+#       linear(A, enclosure(B,C))  ≡  enclosure(linear(A,B), C)
+#     LINEAR = {⿰, ⿱}    ENCLOSURE = {⿸, ⿹, ⿺, ⿷, ⿵, ⿻}
+#
+# 3.  Ternary → binary expansion:
+#       ⿲A B C  ≡  ⿰A ⿰B C        (left-middle-right → left-right)
+#       ⿳A B C  ≡  ⿱A ⿱B C        (top-middle-bottom → top-bottom)
+#
+# 4.  Operator equivalence groups (user-specified):
+#       ⿰AB  ≃  ⿷AB  ⿸AB  ⿺AB  ⿼BA  ⿽BA
+#       ⿱AB  ≃  ⿵AB  ⿶AB  ⿸AB  ⿹AB  ⿽BA
+#       ⿴AB  ≃  ⿵AB  ⿶AB  ⿷AB  ⿼AB
+#
+# `_expand_equivalents` applies all these to an IDS node and returns
+# every structurally equivalent form.
+
+LINEAR_OPS = frozenset("⿰⿱")
+ENCLOSURE_OPS = frozenset("⿸⿹⿺⿷⿵⿻")
+TERNARY_TO_BINARY = {"⿲": "⿰", "⿳": "⿱"}
+
+
+def _expand_equivalents(node: IDSNode) -> list[IDSNode]:
+    """Generate all structurally equivalent forms of *node*.
+
+    Applies every equivalence theorem from the codebase (see module
+    docstring).  Returns a list of distinct alternative trees.
+    """
+    if not isinstance(node, IDSComposite):
+        return []
+
+    results: list[IDSNode] = []
+    seen: set[str] = set()
+    orig = _node_to_tree_str(node)
+
+    def _add(n: IDSNode) -> None:
+        s = _node_to_tree_str(n)
+        if s != orig and s not in seen:
+            seen.add(s)
+            results.append(n)
+
+    op1 = node.operator
+    bp = node.bracket_param
+
+    # ── 1. Same-operator rebracketing ──────────────────────────────
+    # op(op(A,B), C)  →  op(A, op(B,C))  and reverse
+    for ci in (0, 1):
+        child = node.children[ci]
+        other = node.children[1 - ci]
+
+        if not isinstance(child, IDSComposite) or len(child.children) != 2:
+            continue
+        if isinstance(other, IDSComposite):
+            continue
+
+        op2 = child.operator
+
+        # Same operator or equivalent operator group
+        same = op1 == op2
+        eq, rev = _op_equivalent(op1, op2) if not same else (False, False)
+        if not same and not eq:
+            continue
+
+        a, b = child.children
+        c_node = other
+
+        if ci == 0:
+            # op1(op2(A,B), C)  →  op2(A, op1(B,C))
+            inner = IDSComposite(op1, (b, c_node), bracket_param=bp)
+            _add(IDSComposite(op2, (a, inner)))
+            if not same and rev:
+                inner = IDSComposite(op1, (c_node, b), bracket_param=bp)
+                _add(IDSComposite(op2, (a, inner)))
+        else:
+            # op1(C, op2(A,B))  →  op2(op1(C,A), B)
+            inner = IDSComposite(op1, (c_node, a), bracket_param=bp)
+            _add(IDSComposite(op2, (inner, b)))
+            if not same and rev:
+                inner = IDSComposite(op1, (b, c_node), bracket_param=bp)
+                _add(IDSComposite(op2, (inner, a)))
+
+    # ── 2. Cross-operator rebracketing (LINEAR × ENCLOSURE) ────────
+    # linear(A, enclosure(B,C))  ≡  enclosure(linear(A,B), C)
+    for ci in (0, 1):
+        child = node.children[ci]
+        other = node.children[1 - ci]
+
+        if not isinstance(child, IDSComposite) or len(child.children) != 2:
+            continue
+        if isinstance(other, IDSComposite):
+            continue
+
+        op2 = child.operator
+
+        # Pattern: linear(*, enclosure(*,*))
+        if op1 in LINEAR_OPS and op2 in ENCLOSURE_OPS:
+            a, b = child.children
+            c_node = other
+            if ci != 0:
+                # linear(C, enclosure(A,B))  →  enclosure(linear(C,A), B)
+                inner = IDSComposite(op1, (c_node, a))
+                _add(IDSComposite(op2, (inner, b)))
+
+        # Pattern: enclosure(linear(*,*), *)
+        if op1 in ENCLOSURE_OPS and op2 in LINEAR_OPS:
+            a, b = child.children
+            c_node = other
+            if ci == 0:
+                # enclosure(linear(A,B), C)  →  linear(A, enclosure(B,C))
+                inner = IDSComposite(op1, (b, c_node), bracket_param=bp)
+                _add(IDSComposite(op2, (a, inner)))
+            else:
+                # enclosure(C, linear(A,B))  →  linear(enclosure(C,A), B)
+                inner = IDSComposite(op1, (c_node, a), bracket_param=bp)
+                _add(IDSComposite(op2, (inner, b)))
+
+    # ── 3. Ternary → binary expansion ──────────────────────────────
+    # ⿲A B C  →  ⿰A ⿰B C    ⿳A B C  →  ⿱A ⿱B C
+    if node.operator in TERNARY_TO_BINARY and len(node.children) == 3:
+        bin_op = TERNARY_TO_BINARY[node.operator]
+        inner = IDSComposite(bin_op, node.children[1:])
+        outer = IDSComposite(bin_op, (node.children[0], inner))
+        _add(outer)
+
+    return results
+
+
+# Cache: (id(db), token) → {char → list[IDSNode]}
+_resolved_cache: dict[tuple[int, int], dict[str, list[IDSNode]]] = {}
+
+
+def _cached_resolved(db: IDSDB, char: str) -> list[IDSNode]:
+    """Get all resolved trees for *char* with caching.
+
+    For each lv0 expression, structurally equivalent forms are also
+    generated (via ``_expand_equivalents``) and resolved, so characters
+    with the same visual arrangement but different operator grouping
+    still match.
+    """
+    key = _sig_db_key(db)
+    if key not in _resolved_cache:
+        _resolved_cache[key] = {}
+    cache = _resolved_cache[key]
+    if char not in cache:
+        trees: list[IDSNode] = []
+        result = db.get_all(char)
+        for k in result:
+            exprs = db.get(k)
+            if not exprs:
+                continue
+            for expr in exprs:
+                try:
+                    # Resolve the original lv0 expression
+                    nodes = db._resolve_node(expr.node, 200, {k})
+                    trees.extend(nodes)
+                    # Generate equivalent forms and resolve those too
+                    for eq_node in _expand_equivalents(expr.node):
+                        eq_nodes = db._resolve_node(eq_node, 200, {k})
+                        trees.extend(eq_nodes)
+                except Exception:
+                    pass
+        cache[char] = trees
+    return cache[char]
+
+
+def resolve_similarity(db: IDSDB, char_a: str, char_b: str) -> float:
+    """Compute stroke-level tree similarity between two characters.
+
+    Both characters are fully resolved to primitive strokes.  The resolved
+    IDS trees are then compared recursively — the result is the best match
+    across all variant trees for each character.
+
+    Self-similarity (identical arguments) always returns ``1.0``.
+
+    Parameters
+    ----------
+    db : IDSDB
+    char_a, char_b : str
+        Two CJK characters.
+
+    Returns
+    -------
+    float
+        Value in ``[0.0, 1.0]``.
+    """
+    if char_a == char_b:
+        return 1.0
+    trees_a = _cached_resolved(db, char_a)
+    trees_b = _cached_resolved(db, char_b)
+    if not trees_a or not trees_b:
+        return 0.0
+
+    best = 0.0
+    for ta in trees_a:
+        for tb in trees_b:
+            s = _tree_similarity(ta, tb)
+            if s > best:
+                best = s
+                if best >= 1.0:
+                    return best
+    return best

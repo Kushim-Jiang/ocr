@@ -1,0 +1,172 @@
+"""
+Transformer Decoder for autoregressive IDS sequence generation.
+
+Input:   encoder memory  (B, N, D)   from ViTEncoder
+         target tokens   (B, T)      shifted-right IDS token ids
+Output:  logits          (B, T, V)   next-token predictions
+"""
+
+from __future__ import annotations
+
+import torch
+from torch import nn
+
+
+class DecoderBlock(nn.Module):
+    """Transformer decoder block with cross-attention."""
+
+    def __init__(self, dim: int, num_heads: int = 8, mlp_ratio: float = 4.0, dropout: float = 0.1):
+        super().__init__()
+        self.norm1 = nn.LayerNorm(dim)
+        self.self_attn = nn.MultiheadAttention(dim, num_heads, dropout=dropout, batch_first=True)
+        self.norm2 = nn.LayerNorm(dim)
+        self.cross_attn = nn.MultiheadAttention(dim, num_heads, dropout=dropout, batch_first=True)
+        self.norm3 = nn.LayerNorm(dim)
+        self.mlp = nn.Sequential(
+            nn.Linear(dim, int(dim * mlp_ratio)),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(int(dim * mlp_ratio), dim),
+            nn.Dropout(dropout),
+        )
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        memory: torch.Tensor,
+        self_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        # Self-attention with causal mask
+        x = x + self.self_attn(self.norm1(x), self.norm1(x), self.norm1(x), attn_mask=self_mask)[0]
+        # Cross-attention to encoder outputs
+        x = x + self.cross_attn(self.norm2(x), memory, memory)[0]
+        return x + self.mlp(self.norm3(x))
+
+
+class TransformerDecoder(nn.Module):
+    """Autoregressive Transformer decoder.
+
+    Parameters
+    ----------
+    vocab_size : int
+    embed_dim : int     (default 256)
+    depth : int         (default 6)
+    num_heads : int     (default 8)
+    max_seq_len : int   (default 128)
+    dropout : float     (default 0.1)
+    """
+
+    def __init__(
+        self,
+        vocab_size: int,
+        embed_dim: int = 256,
+        depth: int = 6,
+        num_heads: int = 8,
+        max_seq_len: int = 128,
+        dropout: float = 0.1,
+    ):
+        super().__init__()
+        self.embed_dim = embed_dim
+        self.max_seq_len = max_seq_len
+
+        self.token_embed = nn.Embedding(vocab_size, embed_dim)
+        self.pos_embed = nn.Parameter(torch.randn(1, max_seq_len, embed_dim) * 0.02)
+        self.dropout = nn.Dropout(dropout)
+
+        self.blocks = nn.ModuleList([DecoderBlock(embed_dim, num_heads, dropout=dropout) for _ in range(depth)])
+        self.norm = nn.LayerNorm(embed_dim)
+        self.lm_head = nn.Linear(embed_dim, vocab_size)
+
+        self._init_weights()
+
+    def _init_weights(self):
+        for p in self.parameters():
+            if p.ndim >= 2:
+                nn.init.xavier_uniform_(p)
+
+    def _causal_mask(self, sz: int, device: torch.device) -> torch.Tensor:
+        """Upper-triangular causal mask (float('-inf') for forbidden positions)."""
+        return torch.triu(torch.full((sz, sz), float("-inf"), device=device), diagonal=1)
+
+    def forward(
+        self,
+        tokens: torch.Tensor,
+        memory: torch.Tensor,
+    ) -> torch.Tensor:
+        """Forward pass (training with teacher forcing).
+
+        Parameters
+        ----------
+        tokens : (B, T)  token ids, already shifted right
+        memory : (B, N, D)  encoder output
+
+        Returns
+        -------
+        logits : (B, T, vocab_size)
+        """
+        B, T = tokens.shape
+        device = tokens.device
+
+        # Token + position embeddings
+        x = self.token_embed(tokens)  # (B, T, D)
+        x = x + self.pos_embed[:, :T, :]
+        x = self.dropout(x)
+
+        mask = self._causal_mask(T, device)
+
+        for block in self.blocks:
+            x = block(x, memory, self_mask=mask)
+
+        x = self.norm(x)
+        return self.lm_head(x)  # (B, T, V)
+
+    @torch.no_grad()
+    def generate(
+        self,
+        memory: torch.Tensor,
+        bos_id: int,
+        eos_id: int,
+        max_len: int | None = None,
+    ) -> torch.Tensor:
+        """Autoregressive generation.
+
+        Parameters
+        ----------
+        memory : (B, N, D)  encoder output
+        bos_id, eos_id : int
+        max_len : int | None
+
+        Returns
+        -------
+        ids : (B, L)  generated token ids (not padded)
+        """
+        B = memory.shape[0]
+        max_len = max_len or self.max_seq_len
+        device = memory.device
+
+        tokens = torch.full((B, 1), bos_id, dtype=torch.long, device=device)
+        finished = torch.zeros(B, dtype=torch.bool, device=device)
+
+        for step in range(max_len - 1):
+            # Truncate to fit pos_embed
+            T = tokens.shape[1]
+            if T > self.max_seq_len:
+                # Keep only the last max_seq_len tokens
+                tokens = tokens[:, -self.max_seq_len :]
+
+            x = self.token_embed(tokens) + self.pos_embed[:, : tokens.shape[1], :]
+            mask = self._causal_mask(tokens.shape[1], device)
+
+            for block in self.blocks:
+                x = block(x, memory, self_mask=mask)
+
+            logits = self.lm_head(self.norm(x))  # (B, T, V)
+            next_logits = logits[:, -1, :]  # (B, V)
+            next_tok = next_logits.argmax(dim=-1).unsqueeze(1)  # (B, 1)
+
+            tokens = torch.cat([tokens, next_tok], dim=1)
+            finished |= next_tok.squeeze(1) == eos_id
+            if finished.all():
+                break
+
+        return tokens
