@@ -26,6 +26,7 @@ from model.config import TrainConfig
 from model.tokenizer import IDSTokenizer
 from model.dataset import IDSImageDataset
 from model.model import IDSOCRModel
+from model.semantic_loss import SemanticLoss
 from tools.dashboard import TrainingLogger
 
 _logger = TrainingLogger()
@@ -141,7 +142,7 @@ def train_one_epoch(
         tgt = tokens[:, 1:]
 
         logits = model(images, inp)  # (B, T-1, V)
-        loss = criterion(logits.reshape(-1, logits.size(-1)), tgt.reshape(-1))
+        loss = criterion(logits, tgt)
 
         optimizer.zero_grad()
         loss.backward()
@@ -200,7 +201,7 @@ def evaluate(
         inp = tokens[:, :-1]
         tgt = tokens[:, 1:]
         logits = model(images, inp)
-        loss = criterion(logits.reshape(-1, logits.size(-1)), tgt.reshape(-1))
+        loss = criterion(logits, tgt)
         total_loss += loss.item()
         n += 1
         pbar.set_postfix(loss=f"{loss.item():.4f}")
@@ -301,11 +302,15 @@ def main(cfg: TrainConfig):
     )
 
     ignore_idx = tokenizer.pad_id
-    # Use tree-weighted loss by default
-    if cfg.label_smoothing > 0:
-        criterion = LabelSmoothing(cfg.label_smoothing, ignore_index=ignore_idx)
-    else:
-        criterion = TreeWeightedLoss(ignore_index=ignore_idx)
+    # Structural loss: penalise illegal IDS, reward equivalent forms.
+    criterion = SemanticLoss(
+        tokenizer,
+        ignore_index=ignore_idx,
+        operator_weight=2.0,
+        illegal_penalty=100.0,
+        use_equivalence=True,
+        label_smoothing=cfg.label_smoothing,
+    )
 
     # ── Train loop ──────────────────────────────────────────────────
     global_step = 0

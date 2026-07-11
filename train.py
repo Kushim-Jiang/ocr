@@ -37,8 +37,9 @@ def main():
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     print(f"📊 Dashboard: http://{HOST}:{PORT}")
-    from model.train import train_one_epoch, LabelSmoothing, warmup_cosine
-    from torch import nn, optim
+    from model.train import train_one_epoch, warmup_cosine
+    from model.semantic_loss import SemanticLoss
+    from torch import optim
     from torch.utils.data import DataLoader
 
     parser = argparse.ArgumentParser(description="Train IDS OCR model")
@@ -48,6 +49,7 @@ def main():
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--embed-dim", type=int, default=256)
     parser.add_argument("--save-dir", default="checkpoints")
+    parser.add_argument("--run-name", default="ids_ocr_baseline", help="Run / checkpoint name prefix")
     parser.add_argument("--resume", default=None, help="Path to checkpoint .pt file to resume from")
     parser.add_argument("--image-size", type=int, default=128)
     parser.add_argument("--max-seq-len", type=int, default=128)
@@ -80,6 +82,7 @@ def main():
         dropout=args.dropout,
         weight_decay=args.weight_decay,
         label_smoothing=args.label_smoothing,
+        run_name=args.run_name,
     )
     print(f"Config: {cfg}")
 
@@ -186,10 +189,15 @@ def main():
     )
 
     ignore_idx = tokenizer.pad_id
-    if cfg.label_smoothing > 0:
-        criterion = LabelSmoothing(cfg.label_smoothing, ignore_index=ignore_idx)
-    else:
-        criterion = nn.CrossEntropyLoss(ignore_index=ignore_idx)
+    # Structural loss: penalise illegal IDS, reward equivalent forms.
+    criterion = SemanticLoss(
+        tokenizer,
+        ignore_index=ignore_idx,
+        operator_weight=2.0,
+        illegal_penalty=100.0,
+        use_equivalence=True,
+        label_smoothing=cfg.label_smoothing,
+    )
 
     # ── Train loop ──
     global_step = 0

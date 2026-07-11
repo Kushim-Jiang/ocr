@@ -49,7 +49,10 @@ def main():
     # ── Paths ──
     tests_dir = ROOT / "tests"
     data_dir = tests_dir / "data"
-    ckpt_path = ROOT / "checkpoints" / "ids_ocr_baseline_best.pt"
+    # Prefer the latest semantic-loss checkpoint, fall back to baseline.
+    ckpt_path = ROOT / "checkpoints" / "ids_ocr_semantic_best.pt"
+    if not ckpt_path.exists():
+        ckpt_path = ROOT / "checkpoints" / "ids_ocr_baseline_best.pt"
     vocab_path = ROOT / "data" / "vocab.txt"
 
     # ── Tokenizer ──
