@@ -26,7 +26,8 @@ from model.config import TrainConfig
 from model.tokenizer import IDSTokenizer
 from model.dataset import IDSImageDataset
 from model.model import IDSOCRModel
-from model.semantic_loss import SemanticLoss
+from model.semantic_loss import TreeSimilarityLoss
+from idsparser.parser import _tree_similarity, parse_node, IDSParseError
 from tools.dashboard import TrainingLogger
 
 _logger = TrainingLogger()
@@ -123,6 +124,7 @@ def train_one_epoch(
     epoch: int,
     global_step: int,
     device: torch.device,
+    tokenizer=None,
 ) -> tuple[int, float]:
     model.train()
     total_loss = 0.0
@@ -168,9 +170,8 @@ def train_one_epoch(
         )
 
         if global_step % cfg.eval_interval == 0:
-            val_loss = evaluate(model, val_loader, criterion, device)
+            val_loss, _ = evaluate(model, val_loader, criterion, device)
             tqdm.write(f"  >>> step {global_step}: eval loss {val_loss:.4f}")
-            # Also bump epoch in log so dashboard picks it up
             if not log_epoch_done:
                 _logger.log(step=global_step, epoch=epoch)
                 log_epoch_done = True
@@ -178,9 +179,14 @@ def train_one_epoch(
 
     avg_loss = total_loss / max(1, n_batches)
     tqdm.write(f"  Epoch {epoch} avg loss {avg_loss:.4f}  ({time.time()-start:.1f}s)")
-    # Evaluate at epoch end
-    val_loss = evaluate(model, val_loader, criterion, device)
-    _logger.log(step=global_step, epoch=epoch, val_loss=round(val_loss, 6))
+    # Evaluate at epoch end — collect predictions for dashboard
+    val_loss, predictions = evaluate(model, val_loader, criterion, device, tokenizer=tokenizer)
+    log_data: dict = {"step": global_step, "epoch": epoch, "val_loss": round(val_loss, 6)}
+    if predictions:
+        avg_sim = sum(p["sim"] for p in predictions) / len(predictions)
+        log_data["avg_sim"] = round(avg_sim, 4)
+        log_data["predictions"] = predictions
+    _logger.log(**log_data)
     return global_step, val_loss
 
 
@@ -190,12 +196,22 @@ def evaluate(
     loader: DataLoader,
     criterion: nn.Module,
     device: torch.device,
-) -> float:
+    tokenizer=None,
+    loader_raw=None,
+) -> tuple[float, list[dict] | None]:
+    """Evaluate and optionally return per-sample predictions for the dashboard.
+
+    Returns (avg_loss, predictions | None). Predictions are only computed
+    on the first batch when *tokenizer* is provided.
+    """
     model.eval()
     total_loss = 0.0
     n = 0
+    predictions: list[dict] | None = [] if tokenizer else None
+    data_iter = enumerate(loader)
     pbar = tqdm(loader, desc="  Evaluating", leave=False)
-    for images, tokens in pbar:
+
+    for batch_idx, (images, tokens) in enumerate(pbar):
         images = images.to(device)
         tokens = tokens.to(device)
         inp = tokens[:, :-1]
@@ -204,8 +220,34 @@ def evaluate(
         loss = criterion(logits, tgt)
         total_loss += loss.item()
         n += 1
+
+        # Collect predictions from the first batch only (for dashboard)
+        if predictions is not None and batch_idx == 0:
+            # Greedy full-sequence generation for display
+            generated = model.generate(images, max_len=64)  # (B, L)
+            for i in range(min(images.size(0), 8)):
+                pred_str = tokenizer.decode(generated[i].tolist(), strip_special=True)
+                tgt_str = tokenizer.decode(tokens[i].tolist(), strip_special=True)
+                # Compute tree similarity
+                try:
+                    na = parse_node(pred_str)
+                    nb = parse_node(tgt_str)
+                    sim = _tree_similarity(na, nb)
+                except IDSParseError:
+                    sim = 0.0
+                predictions.append(
+                    {
+                        "file": loader.dataset.samples[batch_idx * loader.batch_size + i]["file"],
+                        "pred": pred_str,
+                        "target": tgt_str,
+                        "sim": round(sim, 4),
+                    }
+                )
+
         pbar.set_postfix(loss=f"{loss.item():.4f}")
-    return total_loss / max(1, n)
+
+    avg_loss = total_loss / max(1, n)
+    return avg_loss, predictions
 
 
 # ── Main ────────────────────────────────────────────────────────────────
@@ -229,13 +271,21 @@ def main(cfg: TrainConfig):
         primitives: set[str] = set()
         for line in tqdm(raw_lines, desc="Building vocab"):
             entry = json.loads(line)
-            s = entry["ids"]
+            s = entry.get("ids")
+            if s is None:
+                continue
+            # Decompose stroke chains first, matching the tokenizer behavior
+            from tools.decompose_strokes import decompose_ids_strokes
+
+            s = decompose_ids_strokes(s)
             i = 0
             while i < len(s):
                 if s[i] == "#":
                     j = s.index(")", i) + 1
                     primitives.add(s[i:j])
                     i = j
+                elif s[i] in ("[", "]", "-", "z"):
+                    i += 1  # stroke-chain tokens, not primitives
                 elif 0x2FF0 <= ord(s[i]) <= 0x2FFF:
                     i += 1
                 else:
@@ -302,13 +352,11 @@ def main(cfg: TrainConfig):
     )
 
     ignore_idx = tokenizer.pad_id
-    # Structural loss: penalise illegal IDS, reward equivalent forms.
-    criterion = SemanticLoss(
+    # Similarity-scaled loss: CE × (1 − tree_similarity(pred, target))
+    criterion = TreeSimilarityLoss(
         tokenizer,
         ignore_index=ignore_idx,
         operator_weight=2.0,
-        illegal_penalty=100.0,
-        use_equivalence=True,
         label_smoothing=cfg.label_smoothing,
     )
 
@@ -332,6 +380,7 @@ def main(cfg: TrainConfig):
             epoch,
             global_step,
             device,
+            tokenizer=tokenizer,
         )
 
         epoch_pbar.set_postfix(val_loss=f"{val_loss:.4f}")

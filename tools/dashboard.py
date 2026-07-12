@@ -16,7 +16,7 @@ PORT = 8808
 LOG_FILE = Path("training_log.jsonl")
 
 # Data directories to scan for sample images
-_DATA_ROOTS = ["data/train", "data_fonts"]
+_DATA_ROOTS = ["data_codecharts", "data_fonts"]
 
 
 # ── HTML dashboard ────────────────────────────────────────────────────
@@ -64,14 +64,18 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   </div>
   <div class="card"><h2>Train Loss</h2><div class="chart-box" id="chartTrain"><svg viewBox="0 0 600 220"></svg></div></div>
   <div class="card"><h2>Val Loss</h2><div class="chart-box" id="chartVal"><svg viewBox="0 0 600 220"></svg></div></div>
+  <div class="card">
+    <h2>相似度 (Val)</h2>
+    <div class="chart-box" id="chartSim"><svg viewBox="0 0 600 220"></svg></div>
+  </div>
   <div class="card full">
-    <h2>采样图片（随机取自训练数据）</h2>
+    <h2>验证集预测</h2>
     <div class="samples" id="samples"></div>
   </div>
 </div>
 <div id="status">📂 training_log.jsonl</div>
 <script>
-var COLORS = {train:'#58a6ff',val:'#3fb950'};
+var COLORS = {train:'#58a6ff',val:'#3fb950',sim:'#d29922'};
 var PAD = {t:20,r:20,b:30,l:50};
 var W=600,H=220, PW=W-PAD.l-PAD.r, PH=H-PAD.t-PAD.b;
 
@@ -91,8 +95,8 @@ function drawChart(id, data, color) {
   var lastPy=pts.split(' ').pop().split(',')[1];
   var fillPts=pts+' '+(PAD.l+PW)+','+(PAD.t+PH)+' '+PAD.l+','+(PAD.t+PH);
   svg.innerHTML =
-    '<text x="'+(PAD.l-8)+'" y="'+(PAD.t+12)+'" fill="#8b949e" font-size="11" text-anchor="end">'+yMax.toFixed(2)+'</text>'+
-    '<text x="'+(PAD.l-8)+'" y="'+(PAD.t+PH)+'" fill="#8b949e" font-size="11" text-anchor="end">'+yMin.toFixed(2)+'</text>'+
+    '<text x="'+(PAD.l-8)+'" y="'+(PAD.t+12)+'" fill="#8b949e" font-size="11" text-anchor="end">'+yMax.toFixed(4)+'</text>'+
+    '<text x="'+(PAD.l-8)+'" y="'+(PAD.t+PH)+'" fill="#8b949e" font-size="11" text-anchor="end">'+yMin.toFixed(4)+'</text>'+
     '<polygon points="'+fillPts+'" fill="'+color+'22"/>'+
     '<polyline points="'+pts+'" fill="none" stroke="'+color+'" stroke-width="1.5"/>'+
     '<circle cx="'+lastPx+'" cy="'+lastPy+'" r="3" fill="'+color+'"/>';
@@ -110,21 +114,32 @@ function refresh(){
     document.getElementById('dataCount').textContent=d.dataset_size||'—';
     drawChart('chartTrain', d.entries.filter(function(e){return e.loss!=null;}).map(function(e){return{x:e.step,y:e.loss};}), COLORS.train);
     drawChart('chartVal', d.entries.filter(function(e){return e.val_loss!=null;}).map(function(e){return{x:e.step,y:e.val_loss};}), COLORS.val);
+    drawChart('chartSim', d.entries.filter(function(e){return e.avg_sim!=null;}).map(function(e){return{x:e.step,y:e.avg_sim};}), COLORS.sim);
+    // Predictions table
+    if (d.predictions && d.predictions.length) {
+      var h = '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">'
+            + '<tr style="color:#8b949e"><th style="padding:4px 8px;text-align:left">图片</th>'
+            + '<th style="padding:4px 8px;text-align:left">预测 IDS</th>'
+            + '<th style="padding:4px 8px;text-align:left">正确 IDS</th>'
+            + '<th style="padding:4px 8px;text-align:left">相似度</th></tr>';
+      for (var i = 0; i < d.predictions.length; i++) {
+        var p = d.predictions[i];
+        var simPct = (p.sim * 100).toFixed(1);
+        var color = p.sim > 0.8 ? '#3fb950' : (p.sim > 0.4 ? '#d29922' : '#f85149');
+        h += '<tr style="border-top:1px solid #21262d">'
+           + '<td style="padding:4px 8px"><img src="/img/' + p.file + '" style="width:48px;height:48px;border-radius:4px;background:#fff;display:block"></td>'
+           + '<td style="padding:4px 8px;font-family:monospace;max-width:300px;word-break:break-all">' + (p.pred || '—') + '</td>'
+           + '<td style="padding:4px 8px;font-family:monospace;max-width:300px;word-break:break-all">' + (p.target || '—') + '</td>'
+           + '<td style="padding:4px 8px;color:' + color + ';font-weight:600">' + simPct + '%</td></tr>';
+      }
+      h += '</table></div>';
+      document.getElementById('samples').innerHTML = h;
+    }
     document.getElementById('status').textContent='\uD83D\uDFE2 '+d.entries.length+'条记录';
   }).catch(function(e){document.getElementById('status').textContent='\u23F3 '+e.message;});
 }
-
-function refreshSamples(){
-  fetch('/samples').then(function(r){return r.json();}).then(function(list){
-    var h='';
-    for(var i=0;i<list.length;i++) h+='<div class="sample"><img src="/img/'+list[i].path+'" loading="lazy" alt=""><div class="slabel">'+list[i].label+'</div></div>';
-    document.getElementById('samples').innerHTML=h;
-  }).catch(function(){});
-}
-setInterval(refresh,2000);
-setInterval(refreshSamples,5000);
+setInterval(refresh,3000);
 refresh();
-refreshSamples();
 </script>
 </body>
 </html>"""
@@ -147,13 +162,6 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             data = _load_log()
             self.wfile.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
-        elif self.path == "/samples":
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            samples = _load_samples(12)
-            self.wfile.write(json.dumps(samples, ensure_ascii=False).encode("utf-8"))
         elif self.path.startswith("/img/"):
             img_rel = self.path[5:]
             for root in _DATA_ROOTS:
@@ -179,6 +187,7 @@ def _load_log() -> dict:
     entries = []
     best_val = None
     max_epoch = 0
+    latest_predictions = None
     if LOG_FILE.exists():
         for line in LOG_FILE.read_text(encoding="utf-8").strip().splitlines():
             if line:
@@ -190,6 +199,8 @@ def _load_log() -> dict:
                     if e.get("val_loss") is not None:
                         if best_val is None or e["val_loss"] < best_val:
                             best_val = e["val_loss"]
+                    if "predictions" in e:
+                        latest_predictions = e["predictions"]
                 except json.JSONDecodeError:
                     pass
     # Count dataset size from available label files
@@ -198,32 +209,15 @@ def _load_log() -> dict:
         fp = Path(root) / "labels.jsonl"
         if fp.exists():
             total += sum(1 for _ in fp.read_text(encoding="utf-8").strip().splitlines() if _)
-    return {
+    result: dict = {
         "entries": entries,
         "best_val_loss": best_val,
-        "progress": f"{max_epoch}/100" if max_epoch else "—",
+        "progress": f"{max_epoch}/{max(max_epoch * 2, 100)}" if max_epoch else "—",
         "dataset_size": str(total),
     }
-
-
-def _load_samples(n: int = 12) -> list[dict]:
-    """Pick *n* random samples from available datasets."""
-    pool: list[dict] = []
-    for root in _DATA_ROOTS:
-        labels_fp = Path(root) / "labels.jsonl"
-        if labels_fp.exists():
-            for line in labels_fp.read_text(encoding="utf-8").strip().splitlines():
-                if line:
-                    try:
-                        entry = json.loads(line)
-                        entry["root"] = root
-                        pool.append(entry)
-                    except json.JSONDecodeError:
-                        pass
-    if not pool:
-        return []
-    chosen = random.sample(pool, min(n, len(pool)))
-    return [{"path": f"{c['file']}", "label": c.get("composed", c.get("ids", "?"))} for c in chosen]
+    if latest_predictions:
+        result["predictions"] = latest_predictions
+    return result
 
 
 # ── Logger writer (imported by train.py) ──────────────────────────────

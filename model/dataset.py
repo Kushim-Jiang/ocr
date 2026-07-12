@@ -65,6 +65,8 @@ class IDSImageDataset(Dataset):
             lines = [l for l in labels_path.read_text(encoding="utf-8").strip().splitlines() if l]
             for line in tqdm(lines, desc="Loading dataset", leave=False):
                 entry = json.loads(line)
+                if entry.get("ids") is None:
+                    continue
                 if (img_dir / entry["file"]).exists():
                     self.samples.append(entry)
 
