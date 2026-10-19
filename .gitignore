@@ -32,3 +32,7 @@ Thumbs.db
 venv/
 .venv/
 training_log.jsonl
+
+# Logs & sync archives
+*.log
+sync_*.tar.gz
