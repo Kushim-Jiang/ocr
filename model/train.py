@@ -269,6 +269,7 @@ def main(cfg: TrainConfig):
         labels_path = Path(cfg.data_root) / "labels.jsonl"
         raw_lines = [ln for ln in labels_path.read_text(encoding="utf-8").strip().splitlines() if ln]
         primitives: set[str] = set()
+        components: set[str] = set()
         for line in tqdm(raw_lines, desc="Building vocab"):
             entry = json.loads(line)
             s = entry.get("ids")
@@ -279,7 +280,8 @@ def main(cfg: TrainConfig):
 
             s = decompose_ids_strokes(s)
             i = 0
-            while i < len(s):
+            n = len(s)
+            while i < n:
                 if s[i] == "#":
                     j = s.index(")", i) + 1
                     primitives.add(s[i:j])
@@ -289,10 +291,16 @@ def main(cfg: TrainConfig):
                 elif 0x2FF0 <= ord(s[i]) <= 0x2FFF:
                     i += 1
                 else:
-                    i += 1
-        tokenizer = IDSTokenizer(primitives)
+                    # lv0 component unit: CJK char + ASCII suffix (e.g. 口.)
+                    j = i + 1
+                    while j < n and s[j].isascii() and s[j] not in "(){}[];#":
+                        j += 1
+                    unit = s[i:j]  # full char + suffix
+                    components.add(unit)
+                    i = j
+        tokenizer = IDSTokenizer(primitives, components)
         tokenizer.save_vocab(vocab_path)
-        print(f"Vocabulary saved ({len(primitives)} primitives)")
+        print(f"Vocabulary saved ({len(primitives)} primitives, {len(components)} components)")
 
     print(f"Vocab size: {tokenizer.vocab_size}")
 
@@ -414,6 +422,7 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--embed-dim", type=int, default=256)
     parser.add_argument("--save-dir", default="./checkpoints")
+    parser.add_argument("--run-name", default=None, help="Checkpoint name prefix (default ids_ocr_baseline)")
     parser.add_argument("--resume", default=None, help="Resume from checkpoint .pt file (incremental training)")
     args = parser.parse_args()
 
@@ -425,4 +434,6 @@ if __name__ == "__main__":
         embed_dim=args.embed_dim,
         save_dir=args.save_dir,
     )
+    if args.run_name:
+        cfg.run_name = args.run_name
     main(cfg)

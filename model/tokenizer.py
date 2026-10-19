@@ -39,12 +39,18 @@ class IDSTokenizer:
     ----------
     primitives : set[str]
         All possible ``#(...)`` primitive tokens that can appear.
+    components : set[str], optional
+        lv0 component units (char + suffix, e.g. ``口.`` ``木d``) that
+        should be treated as single tokens instead of being resolved
+        to strokes.
     """
 
-    def __init__(self, primitives: set[str]):
+    def __init__(self, primitives: set[str], components: set[str] | None = None):
         # Build vocabulary
         self._operators: list[str] = []
         self._primitives: list[str] = sorted(primitives)
+        self._components: list[str] = sorted(components or ())
+        self._component_set: set[str] = set(self._components)
         self._token_to_id: dict[str, int] = {}
         self._id_to_token: dict[int, str] = {}
 
@@ -64,6 +70,12 @@ class IDSTokenizer:
         for prim in self._primitives:
             self._token_to_id[prim] = idx
             self._id_to_token[idx] = prim
+            idx += 1
+
+        # Add lv0 component units (char + suffix)
+        for comp in self._components:
+            self._token_to_id[comp] = idx
+            self._id_to_token[idx] = comp
             idx += 1
 
         # Closure marker for stroke chains
@@ -100,7 +112,8 @@ class IDSTokenizer:
         """Split a resolved IDS tree string into a list of tokens.
 
         Complex #(…) primitives (multiple strokes) are decomposed into
-        basic strokes connected by ⿻.
+        basic strokes connected by ⿻.  lv0 component units (CJK char +
+        suffix, e.g. ``口.``) are emitted as single tokens.
         """
         from tools.decompose_strokes import decompose_ids_strokes
 
@@ -123,9 +136,37 @@ class IDSTokenizer:
                 # Closure marker (attached to stroke chain)
                 tokens.append(ch)
                 i += 1
+            elif ch not in _CUSTOM_OPS:
+                # CJK leaf — try to match a component unit (char + suffix)
+                unit = self._match_component(ids_str, i)
+                if unit is not None:
+                    tokens.append(unit)
+                    i += len(unit)
+                else:
+                    i += 1  # unknown char, skip
             else:
-                i += 1  # skip any other chars
+                i += 1
         return tokens
+
+    def _match_component(self, s: str, i: int) -> str | None:
+        """Greedily match the longest component unit starting at *i*.
+
+        A component unit is ``CJK char + ASCII suffix`` (e.g. ``口.``, ``木d``,
+        ``金dt``, ``雨jgh``).  Returns the matched unit or None.
+        """
+        n = len(s)
+        ch = s[i]
+        # read the ASCII suffix following the char
+        j = i + 1
+        while j < n and s[j].isascii() and s[j] not in "(){}[];#":
+            j += 1
+        # try longest first: char + full suffix, then trim
+        suffix = s[i + 1 : j]
+        for k in range(len(suffix), -1, -1):
+            unit = ch + suffix[:k]
+            if unit in self._component_set:
+                return unit
+        return None
 
     def encode(self, ids_str: str, max_len: int = 128) -> list[int]:
         """Convert an IDS string to a padded list of token ids (with BOS/EOS)."""
@@ -165,16 +206,24 @@ class IDSTokenizer:
         """Load a previously saved vocabulary file."""
         lines = Path(path).read_text(encoding="utf-8").splitlines()
         primitives: set[str] = set()
+        components: set[str] = set()
         for line in lines:
-            if line not in SPECIAL and not _is_operator(line):
+            if line in SPECIAL or line == "z":
+                continue
+            if _is_operator(line):
+                continue
+            if line.startswith("#"):
                 primitives.add(line)
-        return cls(primitives)
+            else:
+                components.add(line)
+        return cls(primitives, components)
 
     @classmethod
-    def from_db(cls, db, max_samples: int = 0) -> IDSTokenizer:
+    def from_db(cls, db, max_samples: int = 0, components: set[str] | None = None) -> IDSTokenizer:
         """Build a tokenizer by scanning the IDS database."""
         from idsparser.parser import _node_to_tree_str
 
+        components = components or set()
         primitives: set[str] = set()
         count = 0
         for key in db._data:
@@ -199,4 +248,4 @@ class IDSTokenizer:
             count += 1
             if max_samples and count >= max_samples:
                 break
-        return cls(primitives)
+        return cls(primitives, components)
