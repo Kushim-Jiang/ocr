@@ -1,15 +1,26 @@
-"""重新生成 data_codecharts/labels.jsonl — 部分 resolve（部件级）。
+"""Generate ``labels.jsonl`` from the lv0 IDS database.
 
-不重新渲染图片（已有 269k 张），只重新生成 labels：
-对每个 char_source，用 top-1000 部件做部分 resolve，
-叶子若是常用部件(如 口.)则保留，否则压到笔画。
+Two modes:
 
-Usage:
-    python -m tools.generate_component_labels
+``--components top1000``
+    Partial resolve: stop decomposing at common lv0 components
+    (``data/top1000_components.txt``).  Shorter targets, component-level
+    vocabulary.
+
+``--components none``
+    Full resolve down to stroke primitives.  Used as the control run.
+
+Images are not re-rendered; only the label file changes.
+
+Usage::
+
+    python -m tools.generate_component_labels --components top1000
+    python -m tools.generate_component_labels --components none --out labels_stroke.jsonl
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -35,13 +46,20 @@ def parse_char_source(src: str) -> tuple[str, str]:
     return char, variant
 
 
-def main():
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--components", default="top1000", choices=["top1000", "none"])
+    ap.add_argument("--data-file", default=str(DATA_FILE))
+    ap.add_argument("--out-dir", default=str(OUT_DIR))
+    ap.add_argument("--out", default="labels.jsonl", help="Label file name inside --out-dir")
+    args = ap.parse_args()
+
     print("Loading IDS DB ...")
     db = load_ids("ids/ids_lv0.txt")
-    components = load_top_components()
+    components = load_top_components() if args.components == "top1000" else set()
     print(f"  {len(db)} entries, {len(components)} components")
 
-    lines = DATA_FILE.read_text(encoding="utf-8").splitlines()
+    lines = Path(args.data_file).read_text(encoding="utf-8").splitlines()
     print(f"  {len(lines)} data lines")
 
     labels = []
@@ -68,11 +86,12 @@ def main():
             labels.append({"file": f"{src}.png", "ids": None, "composed": char})
             continue
 
-        # 选最短的部分 resolve 树
+        # Shortest tree = most components kept (fewest remaining strokes)
         best = min(trees, key=len)
         labels.append({"file": f"{src}.png", "ids": best, "composed": char})
 
-    out = OUT_DIR / "labels.jsonl"
+    out = Path(args.out_dir) / args.out
+    out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         for e in labels:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
@@ -82,3 +101,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

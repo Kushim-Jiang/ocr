@@ -64,7 +64,6 @@ def main():
     print(f"\nTop 1000 已保存到 {out}")
     print("\n前 50 个最常用部件:")
     for unit, cnt in top[:50]:
-        ch = unit[:-1] if unit.endswith("*") else unit[:-1] if unit[-1].isascii() else unit
         print(f"  {unit}  {cnt}")
 
 

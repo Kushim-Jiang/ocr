@@ -14,9 +14,18 @@ from idsparser.parser import IDSLeaf, IDSComposite, IDSPrimitive, IDSRef, IDSBra
 
 
 def load_top_components(path: str | Path = "data/top1000_components.txt") -> set[str]:
-    """加载 top-1000 部件单位集合 (如 口.、木d、艹H)."""
+    """加载 top-1000 部件单位集合 (如 口.、木d、艹H).
+
+    The list is a build artifact produced by ``python -m tools.count_components``
+    (``data/`` is git-ignored, so it must be regenerated on a fresh clone).
+    """
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} not found — regenerate it with: python -m tools.count_components"
+        )
     comps: set[str] = set()
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line:
             continue
@@ -48,8 +57,20 @@ def render_with_suffix(node) -> str:
     return str(node)
 
 
-def resolve_partial(node, db, components: set[str], depth: int = 200, visiting: frozenset = frozenset()):
-    """递归部分 resolve：叶子若是常用部件则保留，否则继续分解到笔画."""
+def resolve_partial(
+    node,
+    db,
+    components: set[str],
+    depth: int = 200,
+    visiting: frozenset = frozenset(),
+    max_variants: int = 256,
+):
+    """递归部分 resolve：叶子若是常用部件则保留，否则继续分解到笔画.
+
+    ``max_variants`` bounds the combinatorial explosion of ``product`` over
+    children — without it a char whose components each have several
+    decompositions can blow up exponentially.
+    """
     if depth <= 0:
         return [node]
 
@@ -59,19 +80,23 @@ def resolve_partial(node, db, components: set[str], depth: int = 200, visiting: 
         if unit in components:
             return [node]
         leaf_key = unit
-        if leaf_key in db._data and leaf_key not in visiting and depth > 0:
+        if leaf_key in db._data and leaf_key not in visiting:
             new_visiting = visiting | {leaf_key}
             results: list = []
             for expr in db._data[leaf_key]:
-                results.extend(resolve_partial(expr.node, db, components, depth - 1, new_visiting))
-            return results if results else [node]
+                results.extend(resolve_partial(expr.node, db, components, depth - 1, new_visiting, max_variants))
+            return results[:max_variants] if results else [node]
         return [node]
 
     if isinstance(node, IDSComposite):
-        resolved_children = [resolve_partial(c, db, components, depth - 1, visiting) for c in node.children]
+        resolved_children = [
+            resolve_partial(c, db, components, depth - 1, visiting, max_variants) for c in node.children
+        ]
         combined: list = []
         for combo in product(*resolved_children):
             combined.append(IDSComposite(node.operator, combo, node.bracket_param))
+            if len(combined) >= max_variants:
+                break
         return combined
 
     # IDSPrimitive, IDSRef, IDSBracket → 终止

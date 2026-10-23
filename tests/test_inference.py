@@ -213,9 +213,10 @@ def _bracket_content_to_primitive(content: str) -> str:
 def _ids_str_undo_brackets(ids_str: str) -> str:
     """Convert all ``[...]`` in a model-output IDS string to ``#(...)`` primitives.
 
-    This MUST be done at the **string level** before parsing, because
-    the parser treats ``[`` after an IDC operator as ``bracket_param``
-    rather than a child bracket node, causing parse failures.
+    Legacy helper: the parser now distinguishes stroke-chain groups from
+    operator bracket parameters (``[1:]``), so this conversion is no longer
+    applied by :func:`_simplify_ids`.  It is kept for callers that need the
+    stroke-level ``#(...)`` form.
     """
     result: list[str] = []
     i = 0
@@ -255,10 +256,6 @@ def _simplify_ids(ids_str: str) -> str:
 
     _build_simplify_cache()
 
-    # String-level pre-processing: convert [...] to #(...) so the parser
-    # doesn't confuse bracket children with operator bracket_param.
-    ids_str = _ids_str_undo_brackets(ids_str)
-
     def _walk(node):
         """Walk tree bottom-up, collapsing known sub-trees to characters."""
         if isinstance(node, IDSLeaf):
@@ -286,8 +283,11 @@ def _simplify_ids(ids_str: str) -> str:
 
         if isinstance(node, IDSLeaf):
             if _resolve_db is not None:
-                for tree in _resolve_db.resolve(node.char + "."):
-                    return _resolve_tree(tree)
+                # Prefer the leaf's own variant; fall back to the base form.
+                for key in (node.char + (node.suffix or "*"), node.char + ".", node.char + "*"):
+                    trees = _resolve_db.resolve(key)
+                    if trees:
+                        return _resolve_tree(trees[0])
             return node
         if isinstance(node, IDSPrimitive):
             return node
