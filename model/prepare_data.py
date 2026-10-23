@@ -24,22 +24,25 @@ from idsparser.parser import _node_to_tree_str
 
 
 def build_labels(db, max_chars: int = 0) -> list[tuple[str, str]]:
-    """Build (unicode_char, resolved_ids_string) pairs from the lv0 DB."""
-    char_forms: dict[str, set[str]] = {}
-    for key in db._data:
+    """Build (unicode_char, resolved_ids_string) pairs from the lv0 DB.
+
+    Each database key (``char`` + variant suffix) is resolved independently:
+    mixing all variants of a character into one bucket and picking the
+    shortest string silently attached one variant's decomposition to another.
+    """
+    pairs: list[tuple[str, str]] = []
+    seen_chars: set[str] = set()
+    for key in sorted(db._data):
         char = key
         while len(char) > 1 and char[-1].isascii():
             char = char[:-1]
+        if char in seen_chars:
+            continue
         resolved = db.resolve(key)
         if not resolved:
             continue
-        for tree in resolved:
-            ids_str = _node_to_tree_str(tree)
-            char_forms.setdefault(char, set()).add(ids_str)
-
-    pairs: list[tuple[str, str]] = []
-    for char in sorted(char_forms):
-        best = min(char_forms[char], key=len)
+        best = min({_node_to_tree_str(t) for t in resolved}, key=len)
+        seen_chars.add(char)
         pairs.append((char, best))
         if max_chars and len(pairs) >= max_chars:
             break

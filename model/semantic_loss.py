@@ -121,34 +121,23 @@ def ids_tree_equivalent(a: str, b: str, db=None) -> bool:
 
 
 class TreeSimilarityLoss(nn.Module):
-    """Cross-entropy scaled by IDS-tree dissimilarity.
+    """Cross-entropy with optional tree-similarity shaping.
 
-    For each sample in the batch:
-      1. Compute the standard per-token CE loss (weighted by operator type).
-      2. Greedy-decode the prediction to an IDS string.
-      3. Parse both prediction and target into IDS trees.
-      4. Compute ``_tree_similarity(pred, target) ∈ [0, 1]`` — a continuous
-         measure of structural stroke-level similarity (handling operator
-         equivalence groups, primitive swaps H↔T / D↔N / S↔Sg, etc.).
-      5. Final loss = CE × (1 − similarity).
+    ``mode="ce"`` (default)
+        Weighted token cross-entropy only.  This is a proper likelihood
+        objective: it is differentiable everywhere and its value is
+        comparable between runs that share a vocabulary.
 
-    This rewards the model for being *close* to the target even when not
-    exact, which is much more robust than hard CE over fixed token
-    sequences.
+    ``mode="similarity"``
+        Legacy objective ``CE × (1 − tree_similarity(pred, target))``.
+        Kept for reproducing older runs.  Note that the factor is computed
+        from the model's own greedy argmax, so it down-weights exactly the
+        samples the model is already getting right and drives the loss to
+        zero for correct predictions.
 
-    Parameters
-    ----------
-    tokenizer : IDSTokenizer
-        Used to decode greedy token sequences.
-    ignore_index : int, optional
-        Token id to mask out (defaults to ``tokenizer.pad_id``).
-    operator_weight : float
-        Extra weight for operator / bracket / connector tokens.
-    label_smoothing : float
-        Label smoothing factor (0 = no smoothing).
-    similarity_fallback : float
-        Value to use when an IDS tree cannot be parsed (default 0.0
-        → full CE loss).
+    Invalid-output penalties are *reported* (``last_invalid_rate``) rather
+    than added to the loss: a constant added to the loss has no gradient and
+    only makes the number incomparable with other runs.
     """
 
     def __init__(
@@ -157,14 +146,19 @@ class TreeSimilarityLoss(nn.Module):
         ignore_index: int | None = None,
         operator_weight: float = 2.0,
         label_smoothing: float = 0.0,
-        illegal_penalty: float = 100.0,
+        illegal_penalty: float = 0.0,
+        mode: str = "ce",
     ):
         super().__init__()
+        if mode not in ("ce", "similarity"):
+            raise ValueError(f"unknown loss mode: {mode}")
         self.tokenizer = tokenizer
         self.ignore_index = ignore_index if ignore_index is not None else tokenizer.pad_id
         self.operator_weight = operator_weight
         self.label_smoothing = label_smoothing
         self.illegal_penalty = illegal_penalty
+        self.mode = mode
+        self.last_invalid_rate: float | None = None
 
         # Map operator characters to token ids for weighting.
         self._operator_ids: set[int] = set()
@@ -220,33 +214,31 @@ class TreeSimilarityLoss(nn.Module):
         mask = target != self.ignore_index
         ce_per_seq = token_loss.sum(dim=1) / mask.sum(dim=1).clamp(min=1)  # (B,)
 
-        # 2) Greedy decode → check validity → tree similarity
-        #    Compute scaling factors inside no_grad; apply them outside
-        #    so gradients flow through ce_per_seq.
+        if self.mode == "ce":
+            return ce_per_seq.mean()
+
+        # 2) Legacy shaping: scale CE by structural dissimilarity.
         with torch.no_grad():
             pred_ids = logits.argmax(dim=-1)  # (B, T)
             scale = torch.ones(B, device=logits.device)
-            add_penalty = torch.zeros(B, device=logits.device)
+            n_invalid = 0
 
             for i in range(B):
                 pred_str = self._decode(pred_ids[i])
                 tgt_str = self._decode(target[i])
 
                 if not self._is_valid_ids(pred_str):
-                    # 非法 IDS → 加法惩罚: loss = CE + penalty
-                    add_penalty[i] = self.illegal_penalty
+                    n_invalid += 1
+                    scale[i] = 1.0
                 elif not self._is_valid_ids(tgt_str):
                     pass  # keep CE as-is
                 else:
                     try:
-                        na = parse_node(pred_str)
-                        nb = parse_node(tgt_str)
-                        sim = _tree_similarity(na, nb)
+                        sim = _tree_similarity(parse_node(pred_str), parse_node(tgt_str))
                     except IDSParseError:
                         sim = 0.0
                     scale[i] = max(1.0 - sim, 0.0)
 
-        # 3) Apply: loss = CE × scale + add_penalty
-        scaled = ce_per_seq * scale + add_penalty
+            self.last_invalid_rate = n_invalid / max(1, B)
 
-        return scaled.mean()
+        return (ce_per_seq * scale).mean()

@@ -80,7 +80,11 @@ class TransformerDecoder(nn.Module):
         self._init_weights()
 
     def _init_weights(self):
-        for p in self.parameters():
+        for name, p in self.named_parameters():
+            # pos_embed has its own (small) initialisation above; xavier would
+            # overwrite it with values scaled for a 2-D fan-in/out.
+            if name == "pos_embed":
+                continue
             if p.ndim >= 2:
                 nn.init.xavier_uniform_(p)
 
@@ -141,21 +145,17 @@ class TransformerDecoder(nn.Module):
         ids : (B, L)  generated token ids (not padded)
         """
         B = memory.shape[0]
-        max_len = max_len or self.max_seq_len
+        max_len = min(max_len or self.max_seq_len, self.max_seq_len)
         device = memory.device
 
         tokens = torch.full((B, 1), bos_id, dtype=torch.long, device=device)
         finished = torch.zeros(B, dtype=torch.bool, device=device)
 
         for step in range(max_len - 1):
-            # Truncate to fit pos_embed
             T = tokens.shape[1]
-            if T > self.max_seq_len:
-                # Keep only the last max_seq_len tokens
-                tokens = tokens[:, -self.max_seq_len :]
 
-            x = self.token_embed(tokens) + self.pos_embed[:, : tokens.shape[1], :]
-            mask = self._causal_mask(tokens.shape[1], device)
+            x = self.token_embed(tokens) + self.pos_embed[:, :T, :]
+            mask = self._causal_mask(T, device)
 
             for block in self.blocks:
                 x = block(x, memory, self_mask=mask)
@@ -163,6 +163,8 @@ class TransformerDecoder(nn.Module):
             logits = self.lm_head(self.norm(x))  # (B, T, V)
             next_logits = logits[:, -1, :]  # (B, V)
             next_tok = next_logits.argmax(dim=-1).unsqueeze(1)  # (B, 1)
+            # Keep finished rows parked on EOS so their positions stay valid
+            next_tok = torch.where(finished.unsqueeze(1), torch.full_like(next_tok, eos_id), next_tok)
 
             tokens = torch.cat([tokens, next_tok], dim=1)
             finished |= next_tok.squeeze(1) == eos_id
