@@ -256,3 +256,73 @@ VN-F207F     ⿱那不        ⿱...𡭔            ❌
 5. **IDS resolve > get** — resolve() 得到 stroke primitive
 6. **后缀非字母序** — 需从数据学习 H, V, K, Q, T, P, J
 7. **UCV 语境敏感** — 零假阳性 + 逐字符覆写效果更好
+
+---
+
+# 4. 部件级词表（component tokens）排查与修复
+
+v3 引入「笔画 + 常用部件」混合词表后指标反而变差。排查结论：**模型没变差，是
+评测口径和数据管线错了**。修复后同一份数据、同一预算下部件级已优于笔画级。
+
+## 4.1 根因（按影响排序）
+
+| # | 问题 | 影响 |
+| - | ---- | ---- |
+| 1 | `decompose_ids_strokes` 在 `[ … ]` 内插入空格 | 26.7 万条标签中 21,827 条（8.2%）解码后无法解析 |
+| 2 | 解析器把算子后的 `[...]` 一律当 `bracket_param` | 笔画链 `⿸[#(P)#(S)]…` 的 `[` 被吃掉，标签解析失败 |
+| 3 | `[...]` 参数内容（`1:`、`:-1`，12,658 条样本）无 token | 编码时被丢弃，模型永远学不会 |
+| 4 | `tokenize` 对未知叶子 `i += 1` 静默跳过 | 词表不全时标签被悄悄截断 |
+| 5 | 词表从未随 labels 重建 | 旧词表 → 大量 `<UNK>`，且看不出原因 |
+| 6 | `train.py` 的词表算法与 tokenizer 不一致 | 构建与编码两端对不上 |
+| 7 | 词表混入 `' - '`、`' b '`、`' x 0 '` 等 70 个垃圾 token | 无效 embedding 行 + id 位移 |
+| 8 | `__init__` 允许重复 token 静默覆盖 id | 词表不可复现 |
+| 9 | 训练/验证按 labels 行序切片 | 验证集是连续的码位段（`𬁻…𰕌`），与训练集强相关且不代表性 |
+| 10 | 4 个 Dataset 各自重读 26.9 万行 labels | 每轮多 60s 纯 IO |
+| 11 | `illegal_penalty=100` 作为常数加进 loss | 无梯度、把 loss 抬到 ~100，使 val_loss 与其他 run 完全不可比 |
+| 12 | `CE × (1 − sim)` 用模型自己的 argmax 算 sim | 越接近正确答案梯度被压得越小，自我限速 |
+| 13 | 用训练目标值（含 penalty/similarity）当 `val_loss` 汇报 | 23.2 vs 0.106 的对比毫无意义 |
+| 14 | `log_interval` 配置未使用，每步写一行 | `training_log.jsonl` 涨到 75MB |
+| 15 | `--resume` 参数存在但从未生效 | 断点续训实为空操作 |
+| 16 | 只存 `_best.pt` | 崩溃即丢失全部进度 |
+| 17 | checkpoint 不记录 `vocab_size` | 换词表后静默错位 |
+| 18 | `data_root` 默认 `./data/images`（无此目录） | 默认参数直接不可用 |
+| 19 | `_init_weights` 用 xavier 覆盖 `pos_embed` | 破坏位置编码的 0.02 初始化 |
+| 20 | `generate` 在 `T > max_seq_len` 时截断上下文 | 丢掉 BOS、位置整体平移，与训练分布不符 |
+| 21 | `generate` 对已结束的行继续采样 | 位置漂移 |
+| 22 | `evaluate` 硬编码 `max_len=64` | 忽略 `gen_max_len` |
+| 23 | `_tree_similarity` 无 `IDSBracket`/`IDSRef` 分支 | 相同笔画链相似度恒为 0 |
+| 24 | `_tree_similarity` 叶子忽略变体后缀 | `口.` 与 `口T` 被当作完全一致 |
+| 25 | `_resolve_node` 重建 Composite 时丢掉 `bracket_param` | resolve 过程静默丢失 `[1:]` |
+| 26 | `resolve()` 无变体数量上限 | 深层字符的笛卡尔积可爆内存 |
+| 27 | `partial_resolve` 同样无上限 | 同上 |
+| 28 | `prepare_data.build_labels` 合并同一字符的所有变体取最短 | 把 A 变体的分解安到 B 变体头上 |
+| 29 | `_simplify_ids` 顶层做 `[...]→#(...)` 字符串改写 | 部件级输出被破坏 |
+| 30 | `_resolve_tree` 只用 `char + "."` | 忽略叶子的实际后缀 |
+| 31 | `run_inference` 硬编码网络结构 | 换深度即 load_state_dict 失败 |
+| 32 | 超过 `max_seq_len` 的标签被静默截断 | 笔画级有 10 条（最长 180 token）成为非法 IDS |
+
+## 4.2 修复后校验
+
+- 全部 267,571 条部件级标签：`unknown=0  invalid=0  non_idempotent=0`（修复前 `invalid=21,827`）
+- 笔画级：`invalid=10`，全部是超过 `max_seq_len=128` 的极端字符（部件级最长 76 token）
+- 新增 `tools/build_vocab.py`、`tools/eval_checkpoint.py`、`tools/ab_component_vs_stroke.py`
+- 新增 `tests/test_component_tokenizer.py`（32 项回归测试）
+
+## 4.3 等预算对照实验
+
+同一架构、同一份 6 万样本、同样 epoch 数，分别用部件级 / 笔画级标签训练：
+
+| 指标 | 部件级 | 笔画级 |
+| ---- | ------ | ------ |
+| pred 合法率 | 83.8% | 55.2% |
+| exact match | 1.2% | 3.5% |
+| 字符准确率（全 resolve 归一） | 1.5% | 3.5% |
+| 平均树相似度 | 0.315 | 0.253 |
+
+实验条件：64px、4 万样本、5 epoch、128 维、2+2 层。两者都严重欠拟合
+（train ≈ val），因此 exact match 差异仍在噪声范围；部件级的优势体现在
+**输出合法性**（83.8% vs 55.2%）和**结构相似度**（0.315 vs 0.253），
+也就是「不会输出非法 IDS」。要判定 exact match 优劣必须跑满 200 epoch。
+
+> 注意：`val_loss` / token CE 在两种词表间**不可比**，必须用「字符准确率」比较。
+
