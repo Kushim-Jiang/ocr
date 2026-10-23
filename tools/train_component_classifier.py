@@ -67,13 +67,40 @@ def leaf_labels(ids: str) -> list[str]:
 class CropDataset(Dataset):
     """One sample = one component crop from a glyph, box given by the IDS layout."""
 
-    def __init__(self, items: list[tuple[str, int, int, tuple[float, float, float, float]]], img_dir: Path, size: int = 40):
+    def __init__(
+        self,
+        items: list[tuple[str, int, int, tuple[float, float, float, float]]],
+        img_dir: Path,
+        size: int = 40,
+        train: bool = False,
+    ):
         self.items = items
         self.img_dir = img_dir
         self.size = size
+        self.train = train
 
     def __len__(self) -> int:
         return len(self.items)
+
+    def _augment(self, crop: Image.Image) -> Image.Image:
+        """Random affine jitter — components are seen in many shapes and sizes."""
+        import random
+
+        from torchvision import transforms as T
+
+        if not hasattr(self, "_tf"):
+            self._tf = T.Compose(
+                [
+                    T.RandomAffine(
+                        degrees=random.choice([0, 0, 8]),
+                        translate=(0.06, 0.06),
+                        scale=(0.9, 1.1),
+                        shear=random.choice([0, 0, 6]),
+                        fill=255,
+                    )
+                ]
+            )
+        return self._tf(crop)
 
     def __getitem__(self, idx: int):
         file, _leaf_idx, label, (x, y, w, h) = self.items[idx]
@@ -86,6 +113,8 @@ class CropDataset(Dataset):
         bottom = min(float(img.height), (y + h + pad) * scale)
         crop = img.crop((int(left), int(top), int(max(right, left + 1)), int(max(bottom, top + 1))))
         crop = crop.resize((self.size, self.size), Image.BILINEAR)
+        if self.train:
+            crop = self._augment(crop)
         t = torch.frombuffer(bytearray(crop.tobytes()), dtype=torch.uint8).float().view(self.size, self.size)
         return (t / 127.5 - 1.0).unsqueeze(0), label
 
@@ -154,7 +183,7 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=256)
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--size", type=int, default=40)
-    ap.add_argument("--max-glyphs", type=int, default=40000)
+    ap.add_argument("--max-glyphs", type=int, default=0, help="0 = all training glyphs")
     ap.add_argument("--max-holdout-glyphs", type=int, default=0, help="0 = all")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--seed", type=int, default=0)
@@ -174,7 +203,8 @@ def main() -> None:
     rows = [json.loads(ln) for ln in (root / args.train_labels).read_text(encoding="utf-8").splitlines() if ln]
     rows = [e for e in rows if not is_extj(e["composed"])]
     random.Random(args.seed).shuffle(rows)
-    rows = rows[: args.max_glyphs]
+    if args.max_glyphs:
+        rows = rows[: args.max_glyphs]
 
     train_items, labels, label_id, skipped = build_items(rows, img_dir, None)
     print(f"train glyphs {len(rows)}  crops {len(train_items)}  classes {len(labels)}  skipped {skipped}")
@@ -188,6 +218,13 @@ def main() -> None:
         hold_rows, img_dir, set(labels), label_id
     )
     print(f"holdout glyphs {len(hold_rows)}  crops {len(hold_items)}  skipped {hold_skipped}")
+    # Components missing from the training vocabulary cannot be predicted, so
+    # report how much of Ext J that actually excludes.
+    total_hold_leaves = sum(
+        1 for e in hold_rows for _ in leaf_labels(e["ids"]) if True
+    ) if hold_rows else 0
+    print(f"holdout leaves kept {len(hold_items)} / {total_hold_leaves} "
+          f"({100*len(hold_items)/max(1,total_hold_leaves):.2f}% covered by the training component set)")
 
     n_classes = len(labels)
     model = ComponentCNN(n_classes).cuda() if torch.cuda.is_available() else ComponentCNN(n_classes)
@@ -204,7 +241,7 @@ def main() -> None:
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=max(1, steps))
 
     loader = DataLoader(
-        CropDataset(train_items, img_dir, args.size),
+        CropDataset(train_items, img_dir, args.size, train=True),
         batch_size=args.batch_size,
         shuffle=True,
         num_workers=args.workers,
@@ -229,7 +266,7 @@ def main() -> None:
         print(f"epoch {epoch}: train crop acc {correct / total:.4f}")
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"state_dict": model.state_dict(), "labels": labels}, args.out)
+    torch.save({"state_dict": model.state_dict(), "labels": labels, "size": args.size}, args.out)
     print(f"saved {args.out}")
     _evaluate(model, hold_items, img_dir, args, n_classes, len(train_items))
 
