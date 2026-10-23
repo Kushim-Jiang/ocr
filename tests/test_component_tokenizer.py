@@ -88,20 +88,23 @@ class TestTokenizer:
         assert toks == ["⿻", "[1:]", "#(S)", "一"]
         assert tok.decode(tok.encode("⿻[1:]#(S)一", max_len=16), strip_special=True) == "⿻[1:]#(S)一"
 
-    def test_load_vocab_rejects_polluted_entries(self, tmp_path):
+    def test_load_vocab_keeps_token_order_and_flags_junk(self, tmp_path):
+        # The file order *is* the id order: a legacy vocab with junk entries
+        # must keep them, otherwise every id after them shifts.
         vocab = tmp_path / "vocab.txt"
         vocab.write_text(
             "\n".join(
-                ["<BOS>", "<EOS>", "<PAD>", "<UNK>", "⿰", "#(H)", "z", "口.", "[1:]", " - ", " b ", "x 0"]
+                ["<BOS>", "<EOS>", "<PAD>", "<UNK>", "⿰", "#(H)", "z", "口.", "[1:]", " - ", " b "]
             ),
             encoding="utf-8",
         )
         with pytest.warns(UserWarning):
             tok = IDSTokenizer.load_vocab(vocab)
+        assert tok._token_to_id[" - "] == 9
+        assert tok.invalid_tokens == [" - ", " b "]
         assert "口." in tok._component_set
         assert "[1:]" in tok._bracket_params
-        assert " - " not in tok._token_to_id
-        assert "x 0" not in tok._token_to_id
+        assert tok.vocab_size == 11
 
     def test_vocab_roundtrip_is_stable(self, tmp_path):
         tok = IDSTokenizer({"#(H)", "#(S)"}, {"口.", "木d"})

@@ -138,6 +138,38 @@ class IDSTokenizer:
 
         self._vocab_size = idx
 
+    @classmethod
+    def _from_ordered_tokens(cls, tokens: list[str], invalid: list[str] | None = None) -> "IDSTokenizer":
+        """Build a tokenizer whose ids follow *tokens* exactly.
+
+        Used by :meth:`load_vocab`: the file's line order **is** the id order,
+        so any other construction would silently renumber every token of a
+        vocabulary that was not produced by :meth:`save_vocab` (for example a
+        checkpoint from before the current builder).
+        """
+        self = cls.__new__(cls)
+        self._token_to_id = {}
+        self._id_to_token = {}
+        for idx, tok in enumerate(tokens):
+            if tok in self._token_to_id:
+                raise ValueError(f"duplicate vocabulary token {tok!r} at id {idx}")
+            self._token_to_id[tok] = idx
+            self._id_to_token[idx] = tok
+        self._vocab_size = len(tokens)
+
+        missing = [s for s in SPECIAL if s not in self._token_to_id]
+        if missing:
+            raise ValueError(f"vocabulary is missing special tokens: {missing}")
+
+        self._operators = [t for t in tokens if len(t) == 1 and _is_operator(t)]
+        self._primitives = [t for t in tokens if t.startswith("#(")]
+        self._components = [t for t in tokens if is_component_unit(t)]
+        self._component_set = set(self._components)
+        self._bracket_params = [t for t in tokens if is_bracket_param_token(t)]
+        self._z_id = self._token_to_id.get("z", -1)
+        self.invalid_tokens = list(invalid or [])
+        return self
+
     def _assert_new(self, token: str) -> None:
         if token in self._token_to_id:
             raise ValueError(f"duplicate vocabulary token: {token!r}")
@@ -280,33 +312,27 @@ class IDSTokenizer:
 
     @classmethod
     def load_vocab(cls, path: str | Path) -> IDSTokenizer:
-        """Load a previously saved vocabulary file."""
+        """Load a vocabulary file, preserving its token order as the ids."""
         lines = Path(path).read_text(encoding="utf-8").splitlines()
-        primitives: set[str] = set()
-        components: set[str] = set()
-        params: set[str] = set()
+        # Only truly empty lines are separators — a token may itself be a
+        # whitespace string (the legacy builder emitted ' ' as a component).
+        tokens = [ln for ln in lines if ln != ""]
         invalid: list[str] = []
-        for line in lines:
-            if not line.strip() or line in SPECIAL or line == "z":
+        for tok in tokens:
+            if tok in SPECIAL or tok == "z" or _is_operator(tok):
                 continue
-            if _is_operator(line):
+            if tok.startswith("#(") or is_component_unit(tok) or is_bracket_param_token(tok):
                 continue
-            if line.startswith("#"):
-                primitives.add(line)
-            elif is_component_unit(line):
-                components.add(line)
-            elif is_bracket_param_token(line):
-                params.add(line)
-            else:
-                invalid.append(line)
+            invalid.append(tok)
         if invalid:
             warnings.warn(
-                f"vocab {path}: ignoring {len(invalid)} invalid entries "
-                f"(e.g. {invalid[:5]!r}); rebuild the vocabulary with "
-                "python -m tools.build_vocab",
+                f"vocab {path}: {len(invalid)} entries are not valid tokens "
+                f"(e.g. {invalid[:5]!r}). They are kept so that ids stay aligned "
+                "with the checkpoint; regenerate the file with "
+                "python -m tools.build_vocab.",
                 stacklevel=2,
             )
-        return cls(primitives, components, params)
+        return cls._from_ordered_tokens(tokens, invalid)
 
     @classmethod
     def from_labels(cls, ids_strings) -> IDSTokenizer:
