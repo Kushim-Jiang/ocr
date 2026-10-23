@@ -37,7 +37,15 @@ def collect_leaves(node, counter: Counter):
 
 
 def main():
-    db = load_ids("ids/ids_lv0.txt")
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ids", default="ids/ids_lv0.txt")
+    ap.add_argument("--top", type=int, default=1000, help="How many component units to keep")
+    ap.add_argument("--out", default=None, help="Output file (default data/top<N>_components.txt)")
+    args = ap.parse_args()
+
+    db = load_ids(args.ids)
     print(f"IDS DB: {len(db)} entries")
 
     counter: Counter = Counter()
@@ -54,14 +62,14 @@ def main():
     # 排除本身就是极简笔画的字符（它们会被当作笔画处理）
     # 但保留它们作为部件（一、丨 等也常作部件）
 
-    top = counter.most_common(1000)
-    out = Path("data/top1000_components.txt")
+    top = counter.most_common(args.top)
+    out = Path(args.out) if args.out else Path(f"data/top{args.top}_components.txt")
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         for unit, cnt in top:
             f.write(f"{unit}\t{cnt}\n")
 
-    print(f"\nTop 1000 已保存到 {out}")
+    print(f"\nTop {args.top} 已保存到 {out}")
     print("\n前 50 个最常用部件:")
     for unit, cnt in top[:50]:
         print(f"  {unit}  {cnt}")
