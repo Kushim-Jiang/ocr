@@ -164,13 +164,17 @@ def decompose_primitive(prim: str) -> str | None:
 
     Examples::
 
-      #(-一𠃊)     →  [ - #(H) #(SH) ]
-      #(-丨𠃍-一z)  →  [ - #(S) #(HS) - #(H) z ]
-      #(乀丨)       →  [ #(N) #(S) ]
-      #(㇇乀)       →  [ #(HP) #(N) ]
-      #(丨乙)       →  [ #(S) #(HPHwg) ]
+      #(-一𠃊)     →  [-#(H)#(SH)]
+      #(-丨𠃍-一z)  →  [-#(S)#(HS)-#(H)z]
+      #(乀丨)       →  [#(N)#(S)]
+      #(㇇乀)       →  [#(HP)#(N)]
+      #(丨乙)       →  [#(S)#(HPHwg)]
       #(H)          →  None  (atomic)
       #(SH)         →  None  (atomic)
+
+    No whitespace is inserted: the surrounding parser treats whitespace as
+    an unknown character, and the tokenizer must produce a whitespace-free
+    IDS string so that ``decode`` output stays parseable.
     """
     if not (prim.startswith("#(") and prim.endswith(")")):
         return None
@@ -189,7 +193,7 @@ def decompose_primitive(prim: str) -> str | None:
         else:
             parts.append(ch)  # preserve -, z, b, w, d, x0, numbers …
 
-    result = "[ " + " ".join(parts) + " ]"
+    result = "[" + "".join(parts) + "]"
     return result if result != prim else None
 
 
@@ -204,16 +208,18 @@ def decompose_ids_strokes(ids_str: str) -> str:
     """Replace all complex ``#(…)`` in an IDS string with decomposed form."""
     result: list[str] = []
     i = 0
-    while i < len(ids_str):
+    n = len(ids_str)
+    while i < n:
         if ids_str[i] == "#":
-            j = ids_str.index(")", i) + 1
-            prim = ids_str[i:j]
-            decomposed = decompose_primitive(prim)
-            if decomposed is not None:
-                result.append(decomposed)
-            else:
-                result.append(prim)
-            i = j
+            j = ids_str.find(")", i)
+            if j == -1:
+                # Unbalanced primitive: leave the remainder untouched instead
+                # of raising on a malformed model output.
+                result.append(ids_str[i:])
+                break
+            prim = ids_str[i : j + 1]
+            result.append(decompose_primitive(prim) or prim)
+            i = j + 1
         else:
             result.append(ids_str[i])
             i += 1

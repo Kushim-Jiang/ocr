@@ -33,6 +33,17 @@ IDC_ARITY: dict[str, int] = {c: 1 for c in UNARY_IDCS}
 IDC_ARITY.update({c: 2 for c in BINARY_IDCS})
 IDC_ARITY.update({c: 3 for c in TERNARY_IDCS})
 
+
+def _is_bracket_param(content: str) -> bool:
+    """True if ``[...]`` content is an operator parameter, not a stroke chain.
+
+    Parameters look like ``1:``, ``:-1``, ``b``, ``,,r``, ``x_``; stroke
+    chains produced by ``tools.decompose_strokes`` always contain at least
+    one ``#(…)`` primitive and never contain whitespace.
+    """
+    return "#" not in content and not any(c.isspace() for c in content)
+
+
 # Structural characters that terminate a leaf suffix
 STRUCTURAL = frozenset("(){}[];#")
 
@@ -329,17 +340,41 @@ class _Parser:
 
         Bracket parameters (``[...]``) right after the operator are
         consumed as operator metadata and do NOT count as children.
+
+        Stroke-chain groups produced by ``decompose_ids_strokes`` also use
+        ``[...]`` (e.g. ``⿸[#(P)#(S)]…``).  A bracket directly after an
+        operator is therefore only treated as a parameter when its content
+        looks like one (no ``#`` primitive and no whitespace); otherwise it
+        is parsed as a structural child.
         """
         op = self.consume()
         arity = IDC_ARITY[op]
         bracket_param = ""
         if self.peek() == "[":
-            bracket_param = self._parse_bracket().content
+            content = self._peek_bracket_content()
+            if content is not None and _is_bracket_param(content):
+                bracket_param = self._parse_bracket().content
         children: list[IDSNode] = []
         for _ in range(arity):
             child = self.parse()
             children.append(child)
         return IDSComposite(op, tuple(children), bracket_param=bracket_param)
+
+    def _peek_bracket_content(self) -> str | None:
+        """Return the content of the bracket starting at ``pos`` without consuming."""
+        if self.peek() != "[":
+            return None
+        depth = 0
+        for k in range(self.pos, len(self.text)):
+            c = self.text[k]
+            if c == "[":
+                depth += 1
+            elif c == "]":
+                depth -= 1
+                if depth == 0:
+                    return self.text[self.pos + 1 : k]
+        return None
+
 
     def _parse_primitive(self) -> IDSPrimitive:
         """Parse #(params)."""
@@ -398,6 +433,9 @@ class IDSDB:
         # { "亣.": [IDSExpr(...)], "亣J": [IDSExpr(...)] }
         self._data: dict[str, list[IDSExpr]] = {}
         self._cache_token: int = -1
+        # Guard against the combinatorial explosion of resolve() on deeply
+        # nested characters (each ambiguous leaf multiplies the result set).
+        self._max_variants: int = 4096
 
     def add(self, char: str, expr: IDSExpr):
         """Add an expression for a character variant."""
@@ -583,7 +621,11 @@ class IDSDB:
                 resolved_children.append(resolved)
             combined: list[IDSNode] = []
             for combo in product(*resolved_children):
-                combined.append(IDSComposite(node.operator, combo))
+                # Preserve the operator's bracket parameter ([1:], [b] …); it
+                # describes how the operator combines its children.
+                combined.append(IDSComposite(node.operator, combo, node.bracket_param))
+                if len(combined) >= self._max_variants:
+                    break
             return combined
 
         # ── Terminal nodes: IDSPrimitive, IDSRef, IDSBracket ────────
@@ -931,6 +973,11 @@ def _op_equivalent(op_a: str, op_b: str) -> tuple[bool, bool]:
     return False, False
 
 
+def _normalise_bracket_content(content: str) -> str:
+    """Whitespace-insensitive form of a ``[...]`` content string."""
+    return "".join(content.split())
+
+
 def _primitive_similarity(p1: str, p2: str) -> float:
     """Similarity between two primitive stroke parameters."""
     if p1 == p2:
@@ -960,7 +1007,23 @@ def _tree_similarity(na: IDSNode, nb: IDSNode) -> float:
         return _primitive_similarity(na.params, nb.params)
 
     if isinstance(na, IDSLeaf) and isinstance(nb, IDSLeaf):
-        return 1.0 if na.char == nb.char else 0.0
+        if na.char != nb.char:
+            return 0.0
+        # Variant suffixes (口. vs 口T) describe different glyph forms of the
+        # same component, so a mismatch is a partial match rather than a hit.
+        sa = "" if na.suffix in ("", "*") else na.suffix
+        sb = "" if nb.suffix in ("", "*") else nb.suffix
+        return 1.0 if sa == sb else 0.5
+
+    if isinstance(na, IDSBracket) and isinstance(nb, IDSBracket):
+        # [..] is both an operator parameter and a stroke-chain group; compare
+        # the normalised contents so identical chains score 1.0.
+        ca = _normalise_bracket_content(na.content)
+        cb = _normalise_bracket_content(nb.content)
+        return 1.0 if ca == cb else 0.0
+
+    if isinstance(na, IDSRef) and isinstance(nb, IDSRef):
+        return 1.0 if na.ref == nb.ref else 0.0
 
     if isinstance(na, IDSComposite) and isinstance(nb, IDSComposite):
         if len(na.children) != len(nb.children):
