@@ -276,6 +276,9 @@ def main(cfg: TrainConfig):
     train_ds = IDSImageDataset(
         cfg.data_root, tokenizer, cfg.image_size, cfg.max_seq_len, augment=True, samples=train_samples
     )
+    # Validation always uses the single canonical target: sampling a random
+    # equivalent during evaluation would make val loss non-comparable.
+    val_samples = [{k: v for k, v in s.items() if k != "targets"} for s in val_samples]
     val_ds = IDSImageDataset(
         cfg.data_root, tokenizer, cfg.image_size, cfg.max_seq_len, augment=False, samples=val_samples
     )

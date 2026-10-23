@@ -91,8 +91,11 @@ class IDSImageDataset(Dataset):
         img = Image.open(img_path).convert("L")  # grayscale
         image_t: torch.Tensor = self.transform(img)  # type: ignore[assignment]
 
-        # Encode IDS
-        ids_str = sample["ids"]
+        # Encode IDS — sample one of the equivalent renderings when available.
+        # A character has many equally correct IDS forms; fixing one as the
+        # only target penalises the rest.
+        targets = sample.get("targets") or [sample["ids"]]
+        ids_str = targets[random.randrange(len(targets))] if len(targets) > 1 else targets[0]
         token_ids = self.tokenizer.encode(ids_str, max_len=self.max_seq_len)
         return image_t, torch.tensor(token_ids, dtype=torch.long)
 

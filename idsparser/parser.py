@@ -1093,6 +1093,10 @@ def _expand_equivalents(node: IDSNode) -> list[IDSNode]:
     """
     if not isinstance(node, IDSComposite):
         return []
+    # Unary operators (⿾ ⿿) have one child; every rebracketing theorem below
+    # assumes at least two.
+    if len(node.children) < 2:
+        return []
 
     results: list[IDSNode] = []
     seen: set[str] = set()

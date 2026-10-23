@@ -159,7 +159,11 @@ def main() -> None:
     table = build_canon_table(Path(args.labels), Path(args.cache))
     db = load_ids("ids/ids_lv0.txt")
 
-    n = n_valid = n_tree = n_char = n_resolved = 0
+    from tests.test_inference import _build_simplify_cache, _simplify_ids
+
+    _build_simplify_cache()
+
+    n = n_valid = n_tree = n_char = n_resolved = n_rl = 0
     examples: list[tuple[str, str, str, str]] = []
     for start in range(0, len(pool), args.batch_size):
         batch = pool[start : start + args.batch_size]
@@ -177,6 +181,12 @@ def main() -> None:
             composed = e.get("composed") or ""
             if valid:
                 n_tree += ids_tree_equivalent(pred, tgt)
+                # Granularity-invariant "real OCR" check: collapse the
+                # prediction through the IDS database and see whether it names
+                # the ground-truth character.
+                resolved = _simplify_ids(pred)
+                if composed and len(resolved) == 1 and resolved == composed:
+                    n_rl += 1
                 canon = canonical(pred, db)
                 if canon is not None:
                     n_resolved += 1
@@ -196,6 +206,7 @@ def main() -> None:
         "tree_eq": round(n_tree / n, 4),
         "resolved": round(n_resolved / n, 4),
         "char_acc": round(n_char / n, 4),
+        "char_acc_rl": round(n_rl / n, 4),
     }
     for k, v in metrics.items():
         print(f"{k:10s}: {v}")
