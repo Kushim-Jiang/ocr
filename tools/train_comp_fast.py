@@ -44,7 +44,7 @@ class MemmapCrops(Dataset):
 
 
 class ComponentCNN(nn.Module):
-    def __init__(self, n_classes: int, dim: int = 128):
+    def __init__(self, n_classes: int, dim: int = 128, depth: int = 3, width: int = 32):
         super().__init__()
 
         def block(cin, cout):
@@ -58,8 +58,14 @@ class ComponentCNN(nn.Module):
                 nn.MaxPool2d(2),
             )
 
-        self.net = nn.Sequential(block(1, 32), block(32, 64), block(64, dim))
-        self.head = nn.Linear(dim, n_classes)
+        chans = [width]
+        while len(chans) < depth:
+            chans.append(min(dim, chans[-1] * 2))
+        layers = [block(1, chans[0])]
+        for a, b in zip(chans, chans[1:]):
+            layers.append(block(a, b))
+        self.net = nn.Sequential(*layers)
+        self.head = nn.Linear(chans[-1], n_classes)
 
     def forward(self, x):
         x = self.net(x)
@@ -93,6 +99,9 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=3e-3)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--dim", type=int, default=128)
+    ap.add_argument("--depth", type=int, default=3)
+    ap.add_argument("--width", type=int, default=32)
     ap.add_argument("--out", default="checkpoints/comp_cnn.pt")
     args = ap.parse_args()
 
@@ -110,7 +119,7 @@ def main() -> None:
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     torch.manual_seed(args.seed)
-    model = ComponentCNN(len(classes)).to(device)
+    model = ComponentCNN(len(classes), dim=args.dim, depth=args.depth, width=args.width).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     steps_per_epoch = len(train_ds) // args.batch_size
     sched = torch.optim.lr_scheduler.OneCycleLR(
