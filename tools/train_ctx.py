@@ -127,6 +127,7 @@ def main() -> None:
     ap.add_argument("--width", type=int, default=48)
     ap.add_argument("--dim", type=int, default=384)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--init", default=None, help="Initialise weights from this checkpoint (pretrain -> finetune)")
     ap.add_argument("--out", default="checkpoints/ctx_cnn.pt")
     args = ap.parse_args()
 
@@ -145,6 +146,10 @@ def main() -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     torch.manual_seed(args.seed)
     model = CtxCNN(len(classes), depth=args.depth, width=args.width, dim=args.dim).to(device)
+    if args.init:
+        init = torch.load(args.init, map_location="cpu", weights_only=False)
+        missing, unexpected = model.load_state_dict(init["state_dict"], strict=False)
+        print(f"initialised from {args.init} (missing={len(missing)}, unexpected={len(unexpected)})")
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     steps = len(train_ds) // args.batch_size
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=max(1, args.epochs * steps))
