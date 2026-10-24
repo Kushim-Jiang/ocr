@@ -54,6 +54,38 @@ def units_of(ids: str) -> list[str]:
     return out
 
 
+def natural_bboxes(data_file: str | Path = "temp/17.0.0.txt") -> dict[str, tuple[float, float]]:
+    """Natural ink bbox of every character, from its codechart SVG path.
+
+    ``compute_frames`` can proportion sibling boxes by these instead of by
+    stroke counts, which makes a composed glyph look far more like a real one.
+    """
+    import re
+
+    out: dict[str, tuple[float, float]] = {}
+    for line in Path(data_file).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t", 1)
+        if len(parts) != 2:
+            continue
+        stem = parts[0].strip()
+        if stem.endswith(".png"):
+            stem = stem[:-4]
+        ch = stem.rsplit("_", 1)[0] if "_" in stem else stem
+        if not ch or ch in out:
+            continue
+        nums = [float(x) for x in re.findall(r"[-+]?\d+\.?\d*", parts[1])]
+        if len(nums) < 4:
+            continue
+        xs, ys = nums[0::2], nums[1::2]
+        w = max(xs) - min(xs)
+        h = max(ys) - min(ys)
+        if w > 0 and h > 0:
+            out[ch] = (w, h)
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="data_codecharts")
@@ -70,6 +102,9 @@ def main() -> None:
     ap.add_argument("--source", default="kage", choices=["kage", "svg"],
                     help="svg = render parts from the codechart SVG paths (same style as the test images)")
     ap.add_argument("--variant", default="", help="Style variant to render parts in, when --source svg")
+    ap.add_argument("--bbox-layout", action="store_true", default=True,
+                    help="Proportion sibling boxes by the parts' natural ink bbox instead of stroke counts")
+    ap.add_argument("--no-bbox-layout", dest="bbox_layout", action="store_false")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
@@ -101,6 +136,9 @@ def main() -> None:
     print(f"{len(uniq)} source characters/structures, {len(classes)} classes")
 
     syn = Synthesizer(source=args.source, variant=args.variant)
+    bbox_map = natural_bboxes() if args.bbox_layout else None
+    if bbox_map is not None:
+        print(f"{len(bbox_map)} natural bboxes for layout")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     tag = f"train_{args.size}"
@@ -112,7 +150,7 @@ def main() -> None:
     for e in tqdm(uniq, desc="plan", leave=False):
         try:
             units = units_of(e["ids"])
-            frames = compute_frames(e["ids"])
+            frames = compute_frames(e["ids"], bbox_map=bbox_map)
         except (IDSParseError, KeyError, ValueError):
             continue
         if len(units) != len(frames):
