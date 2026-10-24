@@ -30,9 +30,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
 class MemmapCrops(Dataset):
-    def __init__(self, npy: Path, lpy: Path, train: bool):
-        self.x = np.load(npy, mmap_mode="r")
-        self.y = np.load(lpy, mmap_mode="r")
+    """Crops stored as a flat array.
+
+    ``in_ram`` loads the whole array into memory — with fork/spawn workers each
+    worker would otherwise map the same file and the page cache thrashes as soon
+    as the dataset exceeds free RAM (observed: 10x slowdown).
+    """
+
+    def __init__(self, npy: Path, lpy: Path, train: bool, in_ram: bool = False, limit: int = 0):
+        self.x = np.load(npy, mmap_mode=None if in_ram else "r")
+        self.y = np.load(lpy, mmap_mode=None if in_ram else "r")
+        if limit and limit < self.x.shape[0]:
+            self.x = self.x[:limit]
+            self.y = self.y[:limit]
         self.train = train
 
     def __len__(self) -> int:
@@ -99,6 +109,8 @@ def main() -> None:
     ap.add_argument("--lr", type=float, default=3e-3)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--in-ram", action="store_true", help="Load crops fully into RAM (use with --workers 0)")
+    ap.add_argument("--limit", type=int, default=0, help="Use only the first N training crops")
     ap.add_argument("--dim", type=int, default=128)
     ap.add_argument("--depth", type=int, default=3)
     ap.add_argument("--width", type=int, default=32)
@@ -113,7 +125,9 @@ def main() -> None:
     classes: list[str] = meta["classes"]
     ho_meta = json.loads((crops / f"{args.holdout}.json").read_text(encoding="utf-8"))
 
-    train_ds = MemmapCrops(crops / f"{args.tag}.npy", crops / f"{args.tag}.labels.npy", True)
+    train_ds = MemmapCrops(
+        crops / f"{args.tag}.npy", crops / f"{args.tag}.labels.npy", True, args.in_ram, args.limit
+    )
     ho_ds = MemmapCrops(crops / f"{args.holdout}.npy", crops / f"{args.holdout}.labels.npy", False)
     print(f"train crops {len(train_ds)}  classes {len(classes)}  extj crops {len(ho_ds)}  extj glyphs {len(ho_meta['glyphs'])}")
 
@@ -172,7 +186,7 @@ def main() -> None:
             preds.append(p)
             leaf_ok += int((torch.from_numpy(p) == y).sum())
     pred = np.concatenate(preds)
-    gid = np.load(crops / f"{args.holdout}.glyph.npy", mmap_mode="r")
+    gid = np.load(crops / f"{args.holdout}.glyph.npy", mmap_mode="r")[: len(pred)]
 
     n_leaf = len(pred)
     print(f"\nExtJ leaf accuracy: {leaf_ok / n_leaf:.4f}  ({n_leaf} crops)")

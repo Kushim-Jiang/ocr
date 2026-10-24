@@ -131,6 +131,7 @@ def match_component(
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-root", default="data_codecharts")
+    ap.add_argument("--img-dir", default="", help="Override the image directory (e.g. data_hi/images)")
     ap.add_argument("--labels", default="labels_c150.jsonl")
     ap.add_argument("--out-dir", default="temp/crops_aligned")
     ap.add_argument("--split", default="train", choices=["train", "extj"])
@@ -149,7 +150,7 @@ def main() -> None:
     args = ap.parse_args()
 
     root = Path(args.data_root)
-    img_dir = root / "images"
+    img_dir = Path(args.img_dir) if args.img_dir else root / "images"
     labels_file = "labels_extj.jsonl" if args.split == "extj" else args.labels
     rows = [json.loads(ln) for ln in (root / labels_file).read_text(encoding="utf-8").splitlines() if ln]
     rows_by_file = {e["file"]: e["ids"] for e in rows}
