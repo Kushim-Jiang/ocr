@@ -1,0 +1,304 @@
+"""Contract tests: does the trainer actually optimise what we think it does?
+
+These are the checks that make a long run worth starting.  Each one is a
+falsifiable statement about the *contract*, not about accuracy:
+
+1. the marginal loss with K = |T| equals the exact ``-log sum_T p(t)``;
+2. the ``+ log|T|`` term is a per-sample constant, so it shifts the reported
+   number but must not change a single gradient;
+3. the decoder is causal -- logits at position t may not depend on tokens
+   after t, or teacher forcing is training on leaked answers;
+4. the logits *do* depend on the image, or the model is not looking at it;
+5. an arbitrary correct IDS of a glyph is accepted by the evaluation, or the
+   metric silently under-credits the very thing we changed for;
+6. no training target contains ``<UNK>`` -- the equivalence class is built by
+   contracting subtrees onto whole characters, almost all of which are outside
+   the component alphabet, so unfiltered candidates silently become ``<UNK>``
+   and the model is taught to emit ``<UNK>`` in place of a component.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from model.model import IDSOCRModel
+from tools.target_set import same_glyph, target_set
+from tools.train_gen import marginal_loss
+
+
+def _tiny_model(vocab: int = 32, seq: int = 12) -> IDSOCRModel:
+    torch.manual_seed(0)
+    return IDSOCRModel(
+        vocab_size=vocab,
+        bos_id=0,
+        eos_id=1,
+        pad_id=2,
+        img_size=32,
+        embed_dim=32,
+        enc_depth=1,
+        dec_depth=1,
+        num_heads=4,
+        max_seq_len=seq,
+        dropout=0.0,
+    ).eval()
+
+
+# ── 1. the estimator is exact when K covers the pool ─────────────────────
+def test_marginal_loss_equals_exact_negative_log_sum():
+    """With K = |T| the Monte-Carlo estimate must collapse to the exact value.
+
+    ``-log sum_{t in T} p(t)`` is what the objective claims to be; the sampled
+    form ``-(logsumexp_k - log K + log|T|)`` is only an estimator of it, and
+    with K = |T| = P the estimator becomes
+    ``-(logsumexp - log P + log P) = -logsumexp``.
+    """
+    torch.manual_seed(1)
+    logits = torch.randn(3, 32)
+    logp_tok = torch.log_softmax(logits, dim=-1)
+
+    # Four 2-token targets per sample, each with a known sequence log-prob.
+    targets = torch.tensor([[3, 4], [5, 6], [7, 8], [9, 10]])
+    for b in range(3):
+        seq_logp = torch.stack([logp_tok[b, t].sum() for t in targets])  # (P,)
+        P = seq_logp.numel()
+        got = marginal_loss(seq_logp.unsqueeze(0), torch.tensor([P]), k=P)
+        want = -(seq_logp.exp().sum().log())
+        assert torch.allclose(got, want.unsqueeze(0), atol=1e-6), (got, want)
+
+
+def test_marginal_loss_is_invariant_to_log_T_gradient():
+    """``+ log|T|`` is constant per sample, so it must not move any gradient."""
+    torch.manual_seed(2)
+    base = torch.randn(2, 4, requires_grad=True)
+    l1 = marginal_loss(base, torch.tensor([4, 4]), k=4).sum()
+    g1 = torch.autograd.grad(l1, base, retain_graph=True)[0]
+
+    base2 = base.detach().clone().requires_grad_(True)
+    l2 = marginal_loss(base2, torch.tensor([9, 9]), k=4).sum()
+    g2 = torch.autograd.grad(l2, base2)[0]
+
+    assert not torch.allclose(l1, l2), "log|T| should change the reported value"
+    assert torch.allclose(g1, g2), "log|T| must not change the gradient"
+
+
+def test_marginal_loss_rewards_one_member_being_high():
+    """The optimum puts all mass on a single member; that is the intended semantics.
+
+    Any member identifies the same glyph, so concentrating on the easiest one is
+    correct -- and is exactly what single-target CE forbids.  The pool must be a
+    *subset* of the support for the two mass sums to differ.
+    """
+    # Five classes; the pool is the first four, so the fifth model's mass leaks.
+    same = torch.log(torch.tensor([0.1, 0.1, 0.1, 0.1])).unsqueeze(0)  # sum 0.4
+    peaked = torch.log(torch.tensor([0.85, 0.05, 0.05, 0.05])).unsqueeze(0)  # sum 1.0
+    l_same = marginal_loss(same, torch.tensor([4]), k=4)
+    l_peaked = marginal_loss(peaked, torch.tensor([4]), k=4)
+    assert l_peaked < l_same, (l_peaked, l_same)
+    assert torch.allclose(l_peaked, torch.tensor([0.0]), atol=1e-5)
+
+
+# ── 2. decoder causality ────────────────────────────────────────────────
+def test_decoder_is_causal():
+    """logits[t] must not depend on tokens after position t."""
+    model = _tiny_model()
+    torch.manual_seed(3)
+    toks = torch.randint(3, 32, (2, 8))
+    img = torch.randn(2, 1, 32, 32)
+
+    with torch.no_grad():
+        base = model(img, toks)
+
+    perturbed = toks.clone()
+    perturbed[:, 5] = (perturbed[:, 5] + 7) % 29 + 3
+    with torch.no_grad():
+        moved = model(img, perturbed)
+
+    diff = (base - moved).abs().amax(dim=-1)  # (B, T)
+    assert torch.allclose(diff[:, :5], torch.zeros_like(diff[:, :5]), atol=1e-6), (
+        "future tokens leaked into earlier positions"
+    )
+    assert diff[:, 5:].max() > 1e-5, "perturbing a token changed nothing at all"
+
+
+def test_decoder_actually_attends_to_the_image():
+    """Changing only the image must change the logits, or the model is blind."""
+    model = _tiny_model()
+    torch.manual_seed(4)
+    toks = torch.randint(3, 32, (2, 8))
+    img = torch.randn(2, 1, 32, 32)
+    with torch.no_grad():
+        a = model(img, toks)
+        b = model(img + torch.randn_like(img) * 2.0, toks)
+    assert (a - b).abs().max() > 1e-5
+
+
+def test_gradients_reach_both_encoder_and_decoder():
+    model = _tiny_model()
+    model.train()
+    img = torch.randn(2, 1, 32, 32)
+    toks = torch.randint(3, 32, (2, 8))
+    logits = model(img, toks[:, :-1])
+    loss = torch.nn.functional.cross_entropy(
+        logits.reshape(-1, logits.size(-1)), toks[:, 1:].reshape(-1), ignore_index=2
+    )
+    loss.backward()
+    enc = sum(float(p.grad.abs().sum()) for p in model.encoder.parameters() if p.grad is not None)
+    dec = sum(float(p.grad.abs().sum()) for p in model.decoder.parameters() if p.grad is not None)
+    assert enc > 0.0, "encoder receives no gradient"
+    assert dec > 0.0, "decoder receives no gradient"
+
+
+# ── 3. the evaluation must credit equivalent spellings ──────────────────
+def test_eval_accepts_any_member_of_the_equivalence_class():
+    """A correct alternative IDS must not be scored as wrong.
+
+    Otherwise the metric punishes exactly the freedom the new loss grants, and
+    the numbers cannot be compared with anything.  The reference class is built
+    at a radius well inside the metric's search radius, so the assertion is not
+    circular: a variant found from gold must also be found starting from itself.
+    """
+    gold = "⿰木d对"
+    reference = target_set(gold, 96)
+    assert len(reference) > 32
+    misses = [v for v in reference if not same_glyph(v, gold)]
+    assert not misses, f"metric rejected valid spellings: {misses[:5]}"
+
+
+def test_eval_rejects_operand_permutations():
+    gold = "⿰木d对"
+    for wrong in ["⿰对木d", "⿰寸权", "⿲又d木寸"]:
+        assert not same_glyph(wrong, gold), wrong
+
+
+def test_gold_label_is_in_its_own_target_set():
+    for gold in ["⿰木d对", "⿰又d寸", "#(H)", "⿱⿱一#(P)冂"]:
+        assert gold in target_set(gold, 8), gold
+
+
+# ── 4. the batched marginal step must agree with a hand computation ─────
+def test_marginal_step_matches_manual_teacher_forcing():
+    """The shift / mask / reshape plumbing is the most error-prone part.
+
+    If the sequence shift were off by one, or padding leaked into the mask, the
+    loss would still look plausible while training on the wrong thing.  So
+    compute it by hand for a single sample and compare.
+    """
+    from tools.train_gen import _marginal_step
+
+    torch.manual_seed(5)
+    vocab, pad, bos, eos = 20, 2, 0, 1
+    model = IDSOCRModel(
+        vocab_size=vocab,
+        bos_id=bos,
+        eos_id=eos,
+        pad_id=pad,
+        img_size=32,
+        embed_dim=32,
+        enc_depth=1,
+        dec_depth=1,
+        num_heads=4,
+        max_seq_len=16,
+        dropout=0.0,
+    ).eval()
+
+    tok = _StubTok(bos, eos, pad, vocab)
+    targets = [[5, 6, 7], [8, 9], [10, 11, 12, 13]]
+
+    class _Pool:
+        P = 3
+        pad = 2
+        count = [3]
+
+        def get(self, i, j):
+            t = targets[j]
+            return t, len(t)
+
+    pool = _Pool()
+    batch = {
+        "pool": torch.zeros(1, 1, 1),
+        "pool_lens": torch.zeros(1, 1, 1),
+        "pool_n": torch.tensor([3]),
+    }
+    images = torch.randn(1, 1, 32, 32)
+
+    # k = 3 with a fixed permutation so every member is used once.
+    got = _marginal_step(model, pool, batch, images, tok, 3, images.device, pick=[2, 0, 1])
+
+    with torch.no_grad():
+        logps = []
+        for t in targets:
+            inp = torch.tensor([[bos] + t[:-1]])
+            tgt = torch.tensor([t[1:] + [eos]])
+            logits = model(images, inp)
+            lp = torch.log_softmax(logits.float(), dim=-1)
+            logps.append(lp[0, torch.arange(len(t)), tgt[0]].sum())
+        manual = marginal_loss(torch.stack(logps).unsqueeze(0), torch.tensor([3]), k=3)
+
+    assert torch.allclose(got, manual, atol=1e-5), (float(got), float(manual))
+
+
+def test_grammar_can_never_emit_unk():
+    """``<UNK>`` is excluded from every grammar state.
+
+    Otherwise a model that was ever trained on corrupted targets could still
+    produce an ``<UNK>`` that decodes to nothing, and the failure would look like
+    a mysterious empty prediction rather than a bug.
+    """
+    from tools.grammar_decode import IdsGrammar
+
+    tokens = ["<BOS>", "<EOS>", "<PAD>", "<UNK>", "⿰", "木", "对", "[1:2]"]
+    id2 = {i: t for i, t in enumerate(tokens)}
+    g = IdsGrammar(id2, 1)
+    unk = tokens.index("<UNK>")
+    for stack, depth in [([1], 0), ([0, 1], 0), ([], 0), ([1], 1)]:
+        assert not bool(g.mask(stack, depth, "cpu")[unk]), (stack, depth)
+
+
+class _StubTok:
+    def __init__(self, bos: int, eos: int, pad: int, vocab: int):
+        self.bos_id, self.eos_id, self.pad_id = bos, eos, pad
+        self.vocab_size = vocab
+
+
+# ── 5. no <UNK> may ever appear in a training target ────────────────────
+def test_target_pool_drops_unwritable_contractions():
+    """Contraction produces characters outside the component alphabet.
+
+    ``⿵門⿱⿱人丶⿴⿸尸口一`` has ``⿸尸口`` inside it, and the database knows the
+    character ``𡰪`` for exactly that subtree, so contraction offers the shorter
+    candidate ``⿵門…⿴𡰪一``.  That symbol is absent from a vocabulary built from
+    component labels; encoding it yields ``<UNK>``, and the marginal loss --
+    which rewards piling mass onto exactly the shortest, most convenient member --
+    would then teach the model to emit ``<UNK>`` instead of ``⿸尸口``.
+    """
+    from model.tokenizer import IDSTokenizer
+    from tools.train_gen import TargetPool, _expressible
+
+    label = "⿵門⿱⿱人丶⿴⿸尸口一"
+    raw = target_set(label, 64)
+    tok = IDSTokenizer.from_labels([label])
+    unk = tok._token_to_id["<UNK>"]
+    assert any(not _expressible(tok, v, unk) for v in raw), (
+        f"fixture no longer exposes unwritable candidates: {raw[:6]}"
+    )
+
+    pool = TargetPool([{"ids": label}], tok, cap=8, max_len=48, pad_id=tok.pad_id)
+    entries = [tok.decode(e, strip_special=True) for e in pool.token[0]]
+    assert label in entries, entries
+    for enc in pool.token[0]:
+        assert unk not in enc, "UNK leaked into a training target"
+
+
+def test_expressible_rejects_unknown_symbols():
+    from model.tokenizer import IDSTokenizer
+    from tools.train_gen import _expressible
+
+    tok = IDSTokenizer.from_labels(["⿰木对"])
+    unk = tok._token_to_id["<UNK>"]
+    assert _expressible(tok, "⿰木对", unk)
+    assert not _expressible(tok, "⿰木子", unk)  # 子 unseen by this vocab

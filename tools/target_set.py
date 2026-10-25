@@ -343,6 +343,35 @@ def equivalent(a: str, b: str, cap: int = 64) -> bool:
     return ca in {canon(x) for x in target_set(b, cap)}
 
 
+def same_glyph(pred: str, gold: str, cap: int = 256) -> bool:
+    """Metric: does *pred* describe the same glyph as *gold*, however written?
+
+    Must be **symmetric**.  A one-way membership test against a truncated
+    equivalence class silently rejects valid spellings that sit just outside the
+    truncation, which makes the reported accuracy a floor whose ceiling is set by
+    how many variants we happened to enumerate -- not by the model.  Tree
+    similarity is only a fallback: it compares structure, so it cannot see that
+    ``⿲木d又.寸`` and ``⿰木d对`` are the same glyph.
+
+    ``cap`` is the search radius on both sides.  Equivalence is a graph, not a
+    transitive closure, so this is an approximation; the radius is set well above
+    anything the model plausibly emits (it is trained on the 8 shortest forms).
+    """
+    if pred == gold:
+        return True
+    try:
+        if equivalent(pred, gold, cap):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from idsparser.parser import _tree_similarity, parse_node
+
+        return _tree_similarity(parse_node(pred), parse_node(gold)) >= 0.9999
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def group_mask(strings: list[str], cap: int = 64) -> list[list[int]]:
     """``mask[i][j] = 1`` iff class *j* is an equivalent description of class *i*.
 

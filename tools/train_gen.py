@@ -36,11 +36,10 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from idsparser.parser import _tree_similarity, parse_node
 from model.model import IDSOCRModel
 from model.tokenizer import IDSTokenizer
 from tools.grammar_decode import IdsGrammar, constrained_beam
-from tools.target_set import target_set
+from tools.target_set import same_glyph, target_set
 
 EXTJ = (0x323B0, 0x3347F)
 
@@ -57,14 +56,40 @@ def _trim_pad(ids: list[int], pad_id: int) -> list[int]:
     return ids[:n]
 
 
+def _expressible(tok, s: str, unk: int) -> bool:
+    """Can the model *write* this string at all?
+
+    ``IDSTokenizer.encode`` silently maps an unknown symbol to ``<UNK>``.  That
+    is fine for robustness at inference but catastrophic for a training target:
+    the equivalence class is built by contracting subtrees onto whole characters
+    (``⿱丶丶`` -> ``⺀``, ``乂乂`` -> ``爻``), which are almost all outside the
+    component alphabet.  Those "shorter, easier" candidates were therefore being
+    encoded as ``<UNK>``, and the marginal loss -- which rewards piling mass onto
+    whichever member is easiest -- actively taught the model to emit ``<UNK>``
+    instead of a component.
+    """
+    try:
+        return all(tok._token_to_id.get(t, unk) != unk for t in tok.tokenize(s))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class TargetPool:
     """The set of valid IDS descriptions for every training glyph.
 
     ``T(x)`` is a *set*, not a single string: ``树`` is equally well written
-    ``⿰木d对``, ``⿰权寸`` or ``⿲木又d寸``.  Training against one arbitrary member
-    teaches the model to suppress the others, which is exactly backwards.
-    We keep the ``cap`` shortest representatives (the compact, natural
-    descriptions) and score ``p(T(x))`` instead of ``p(t0)``.
+    ``⿰木d对`` or, re-bracketed, ``⿰⿰木又d寸``.  Training against one arbitrary
+    member teaches the model to suppress the others, which is exactly backwards.
+
+    Two hard constraints on membership:
+
+    * every candidate must be **expressible in the model's vocabulary** -- see
+      ``_expressible``; a candidate with an unknown symbol is not a valid target,
+      it is a corrupted one;
+    * the canonical label itself is always kept, so the pool is never empty.
+
+    ``cap`` therefore limits pool size *after* that filter, and the set is
+    searched at a wider radius to compensate.
     """
 
     def __init__(
@@ -89,10 +114,13 @@ class TargetPool:
 
         t0 = time.time()
         missing = 0
+        # Search a wider radius than the pool size: most candidates generated
+        # beyond the first couple are dropped by the vocabulary filter.
+        raw_cap = max(cap * 8, 64)
         for lab in labels:
             vs = cache.get(lab)
             if vs is None:
-                vs = list(target_set(lab, cap))[:cap] or [lab]
+                vs = list(target_set(lab, raw_cap))
                 cache[lab] = vs
                 missing += 1
             labels[lab] = vs
@@ -105,9 +133,32 @@ class TargetPool:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
 
+        unk = tok._token_to_id.get("<UNK>", -1)
+        filtered: dict[str, list[str]] = {}
+        for lab, raw in labels.items():
+            keep: list[str] = []
+            seen: set[str] = set()
+            for v in [lab, *raw]:  # canonical label first, always expressible
+                if len(keep) >= cap:
+                    break
+                if v in seen or not _expressible(tok, v, unk):
+                    continue
+                seen.add(v)
+                keep.append(v)
+            filtered[lab] = keep
+        distinct = sum(1 for v in filtered.values() if len(v) > 1)
+        print(
+            f"  expressible pool: mean {sum(len(v) for v in filtered.values())/len(filtered):.2f}, "
+            f"{distinct}/{len(filtered)} glyphs admit >1 writable description",
+            flush=True,
+        )
+
         enc_cache: dict[str, list[list[int]]] = {}
-        for lab, vs in labels.items():
+        for lab, vs in filtered.items():
             enc_cache[lab] = [_trim_pad(tok.encode(v, max_len=max_len), tok.pad_id) for v in vs]
+        for lab, encs in enc_cache.items():
+            for ids in encs:
+                assert unk not in ids, f"UNK leaked into a training target: {lab}"
 
         self.token: list[list[list[int]]] = [enc_cache[e["ids"]] for e in rows]
         self.count = [len(t) for t in self.token]
@@ -193,23 +244,36 @@ def marginal_loss(logp: torch.Tensor, pool_n: torch.Tensor, k: int) -> torch.Ten
     return -(log_mean + torch.log(pool_n.float()))  # + log|T|
 
 
-def _marginal_step(model, pool: TargetPool, batch, images, tok, k: int, device) -> torch.Tensor:
-    """One training step over the equivalence class of each glyph."""
+def _marginal_step(
+    model, pool, batch, images, tok, k: int, device, pick: list[int] | None = None
+) -> torch.Tensor:
+    """One training step over the equivalence class of each glyph.
+
+    ``pick`` exists for tests: it freezes which pool member each of the k slots
+    uses, so the loss can be compared against a hand computation.
+    """
     B = images.shape[0]
-    pool_tok = batch["pool"].to(device)
-    pool_len = batch["pool_lens"].to(device)
-    pool_n = batch["pool_n"].to(device)
+    if pick is not None:
+        pool_n = batch["pool_n"].to(device)
+        idx = torch.tensor([pick], device=device, dtype=torch.long).expand(B, k)
+        rows = [[pool.get(b, int(idx[b, s])) for s in range(k)] for b in range(B)]
+        flat_len = torch.tensor([[ln for _, ln in r] for r in rows], device=device).reshape(-1)
+        width = max(max(ln for _, ln in r) for r in rows)
+        flat = torch.full((B * k, width), tok.pad_id, dtype=torch.long, device=device)
+        for b in range(B):
+            for s in range(k):
+                t, ln = rows[b][s]
+                flat[b * k + s, :ln] = torch.tensor(t, dtype=torch.long, device=device)
+    else:
+        pool_tok = batch["pool"].to(device)
+        pool_len = batch["pool_lens"].to(device)
+        pool_n = batch["pool_n"].to(device)
+        idx = (torch.rand(B, k, device=device) * pool_n[:, None].float()).long()
+        idx = idx.clamp(max=pool.P - 1)
+        sel = torch.gather(pool_tok, 1, idx[:, :, None].expand(B, k, pool_tok.shape[-1]))
+        flat = sel.reshape(B * k, -1)
+        flat_len = torch.gather(pool_len, 1, idx).reshape(B * k)
 
-    pick = (torch.rand(B, k, device=device) * pool_n[:, None].float()).long()
-    pick = pick.clamp(max=pool.P - 1)
-
-    sel = torch.gather(
-        pool_tok, 1, pick[:, :, None].expand(B, k, pool_tok.shape[-1])
-    )  # (B, k, L)
-    lens = torch.gather(pool_len, 1, pick)  # (B, k)
-
-    flat = sel.reshape(B * k, -1)
-    flat_len = lens.reshape(B * k)
     L = max(1, int(flat_len.max().item()))
     if flat.shape[1] < L + 1:
         flat = F.pad(flat, (0, L + 1 - flat.shape[1]), value=tok.pad_id)
@@ -237,21 +301,6 @@ def _marginal_step(model, pool: TargetPool, batch, images, tok, k: int, device) 
     ).view(B * k, L)
     logp = -(nll * mask).sum(dim=1).view(B, k)
     return marginal_loss(logp, pool_n, k).mean()
-
-
-def _same_glyph(pred: str, gold: str, gold_set: set[str]) -> bool:
-    """True if *pred* describes the same glyph as *gold*, however it is written.
-
-    An exact string match is the strictest form; membership in the equivalence
-    class catches re-bracketing and re-granularity; tree similarity is the last
-    resort for variant-suffix differences.
-    """
-    if pred == gold or pred in gold_set:
-        return True
-    try:
-        return _tree_similarity(parse_node(pred), parse_node(gold)) >= 0.9999
-    except Exception:  # noqa: BLE001
-        return False
 
 
 @torch.no_grad()
@@ -295,7 +344,7 @@ def eval_split(
             if pred == gold:
                 strict += 1
                 equiv += 1
-            elif _same_glyph(pred, gold, set(target_set(gold, 32))):
+            elif same_glyph(pred, gold):
                 equiv += 1
         if limit and total >= limit:
             break
@@ -325,8 +374,10 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--save-dir", default="checkpoints")
     ap.add_argument("--run-name", default="gen_extj")
-    ap.add_argument("--multi-ref", type=int, default=4,
-                    help="k valid IDS descriptions sampled per glyph for the marginal loss (1 = old single-target CE)")
+    ap.add_argument("--multi-ref", type=int, default=1,
+                    help="k valid IDS descriptions per glyph. Default 1 = plain CE: on this dataset "
+                         "the label is a function of the character (0/102,019 have two labels), so "
+                         "there is no conflicting supervision for a set-valued objective to fix")
     ap.add_argument("--multi-ref-cap", type=int, default=8,
                     help="|T(x)|: how many valid descriptions are kept per glyph")
     ap.add_argument("--resume", default="")
@@ -372,6 +423,9 @@ def main() -> None:
     va_ds = GlyphDS(
         val_rows[: args.eval_samples], root / "images", tok, args.image_size, args.max_seq_len, False
     )
+    tr_ds = GlyphDS(
+        train_rows[: args.eval_samples], root / "images", tok, args.image_size, args.max_seq_len, False
+    )
     ho_ds = GlyphDS(hold_rows[: args.eval_samples], root / "images", tok, args.image_size, args.max_seq_len, False)
 
     if args.multi_ref > 1:
@@ -399,6 +453,7 @@ def main() -> None:
                               num_workers=args.workers, drop_last=True, pin_memory=True,
                               persistent_workers=args.workers > 0)
     va_loader = DataLoader(va_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
+    tr_loader = DataLoader(tr_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
     ho_loader = DataLoader(ho_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
 
     model = IDSOCRModel(
@@ -476,6 +531,11 @@ def main() -> None:
 
         if epoch % args.eval_every == 0 or epoch == args.epochs:
             model.eval()
+            # Seen images first: until this moves off zero the model has not even
+            # fit the training set, so Ext J cannot mean anything yet.
+            t_strict, t_acc, t_n = eval_split(
+                model, tr_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
+            )
             v_strict, v_acc, v_n = eval_split(
                 model, va_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
             )
@@ -483,8 +543,9 @@ def main() -> None:
                 model, ho_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
             )
             print(
-                f"  in-domain char acc {v_acc:.4f} [strict {v_strict:.4f}] on {v_n}"
-                f" | EXT J char acc {acc:.4f} [strict {strict:.4f}] on {n}",
+                f"  fit(train imgs) {t_acc:.4f} [strict {t_strict:.4f}] n={t_n}"
+                f" | in-domain {v_acc:.4f} [strict {v_strict:.4f}] n={v_n}"
+                f" | EXT J {acc:.4f} [strict {strict:.4f}] n={n}",
                 flush=True,
             )
             if acc > best_equiv:

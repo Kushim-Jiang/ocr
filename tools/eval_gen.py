@@ -32,11 +32,10 @@ from torchvision import transforms
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from idsparser.parser import _tree_similarity, parse_node
 from model.model import IDSOCRModel
 from model.tokenizer import IDSTokenizer
 from tools.grammar_decode import IdsGrammar, constrained_beam
-from tools.target_set import target_set
+from tools.target_set import same_glyph
 
 EXTJ = (0x323B0, 0x3347F)
 
@@ -117,15 +116,6 @@ def beam_decode(model, images, bos: int, eos: int, beam: int = 5, max_len: int =
             s = s[: s.index(eos) + 1]
         out.append(s)
     return out
-
-
-def same_glyph(pred: str, gold: str, gold_set: set[str]) -> bool:
-    if pred == gold or pred in gold_set:
-        return True
-    try:
-        return _tree_similarity(parse_node(pred), parse_node(gold)) >= 0.9999
-    except Exception:  # noqa: BLE001
-        return False
 
 
 def main() -> None:
@@ -214,7 +204,7 @@ def main() -> None:
                     strict += 1
                     equiv += 1
                     continue
-                if same_glyph(pred, gold, set(target_set(gold, 32))):
+                if same_glyph(pred, gold):
                     equiv += 1
                 elif len(errs) < args.show_errors:
                     errs.append((gold, pred, ""))
