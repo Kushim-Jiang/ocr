@@ -777,6 +777,14 @@ def main() -> None:
                     help="probability of feeding the model's own previous prediction instead of the "
                          "true token (scheduled sampling). Unlike random corruption this puts the "
                          "decoder in the states it actually visits at inference")
+    ap.add_argument("--task", choices=["generate", "correct"], default="generate",
+                    help="generate = autoregressive image->IDS; correct = non-causal denoising "
+                         "pass that rewrites a whole (partly wrong) IDS given the image. The "
+                         "corrector exists because measurement showed 1.0000 whole-sequence "
+                         "accuracy with the true prefix but 0.7583 generating freely: the error is "
+                         "compounding, and a left-to-right decoder cannot repair it")
+    ap.add_argument("--corrupt", type=float, default=0.25,
+                    help="--task correct: fraction of tokens replaced in the input")
     ap.add_argument("--resume", default="")
     ap.add_argument("--vocab", default="",
                     help="use this vocabulary file instead of rebuilding it from the training labels. "
@@ -1011,6 +1019,23 @@ def main() -> None:
                 run_acc += st["accept_rate"]
                 run_nopos += st["no_positive"]
                 run_samp += images.shape[0]
+            elif args.task == "correct":
+                # Non-causal denoising: feed a corrupted copy of the target and ask
+                # for the clean one, with the image as the anchor.  Every position
+                # sees the whole corrupted sequence, so the model can use the
+                # surrounding context to repair a wrong token -- which is precisely
+                # what the autoregressive decoder cannot do.
+                inp = tokens.clone()
+                hit = torch.rand(inp.shape, device=device) < args.corrupt
+                hit[:, 0] = False
+                hit |= tokens == tok.pad_id
+                draw = torch.randint(4, tok.vocab_size, inp.shape, device=device)
+                inp = torch.where(hit, draw, inp)
+                logits = model(images, inp, causal=False)
+                loss = F.cross_entropy(
+                    logits.reshape(-1, logits.size(-1)), tokens.reshape(-1),
+                    ignore_index=tok.pad_id,
+                )
             elif pool is None:
                 inp, tgt = tokens[:, :-1], tokens[:, 1:]
                 if args.prefix_noise > 0:

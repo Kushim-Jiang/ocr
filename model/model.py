@@ -61,6 +61,7 @@ class IDSOCRModel(nn.Module):
         self,
         images: torch.Tensor,
         target_tokens: torch.Tensor,
+        causal: bool = True,
     ) -> torch.Tensor:
         """Training forward pass.
 
@@ -68,13 +69,14 @@ class IDSOCRModel(nn.Module):
         ----------
         images : (B, 1, H, W)
         target_tokens : (B, T)  shifted-right token ids (includes BOS, excludes final EOS)
+        causal : bool  False for a non-causal correction pass over a full sequence
 
         Returns
         -------
         logits : (B, T, vocab_size)
         """
         memory = self.encoder(images)  # (B, N, D)
-        return self.decoder(target_tokens, memory)  # (B, T, V)
+        return self.decoder(target_tokens, memory, causal=causal)  # (B, T, V)
 
     @torch.no_grad()
     def generate(
