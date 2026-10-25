@@ -26,6 +26,7 @@ import math
 import random
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import torch
@@ -723,6 +724,15 @@ def main() -> None:
                          "near-duplicates")
     ap.add_argument("--canon-labels", action="store_true",
                     help="train on the re-bracketing normal form of each label")
+    ap.add_argument("--auto-stage2", action="store_true",
+                    help="switch from CE to the margin loss automatically once top-K hit rate on the "
+                         "training split exceeds --stage2-topk")
+    ap.add_argument("--stage2-topk", type=float, default=0.05,
+                    help="top-K hit rate that unlocks stage 2; below it the margin loss has no "
+                         "positive candidate to raise and silently behaves like CE")
+    ap.add_argument("--deadline", default="",
+                    help="ISO timestamp; finish the current epoch and stop. Protects an overnight run "
+                         "from overrunning its budget")
     ap.add_argument("--stage2-from", type=int, default=0,
                     help="epoch to switch from CE to --loss; 0 = use --loss from the start")
     ap.add_argument("--multi-ref", type=int, default=1,
@@ -816,6 +826,23 @@ def main() -> None:
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True,
                               num_workers=args.workers, drop_last=True, pin_memory=True,
                               persistent_workers=args.workers > 0)
+    # Once the margin loss is active its candidates come from the cache, which
+    # only covers a prefix of the training rows.  Without this the other ~98% of
+    # batches would miss the cache and fall back to decoding every step, which is
+    # 4.4x the cost of a CE step and would stall the run.
+    stage2_loader = None
+    if args.cand_cache and args.cand_refresh_rows:
+        rows_s2 = train_rows[: args.cand_refresh_rows]
+        if len(rows_s2) >= args.batch_size:
+            ds_s2 = GlyphDS(rows_s2, root / "images", tok, args.image_size, args.max_seq_len, True)
+            stage2_loader = DataLoader(
+                ds_s2, batch_size=args.batch_size, shuffle=True, num_workers=args.workers,
+                drop_last=True, pin_memory=True, persistent_workers=args.workers > 0,
+            )
+            print(
+                f"stage-2 subset: {len(rows_s2)} rows, {len(stage2_loader)} batches per pass",
+                flush=True,
+            )
     va_loader = DataLoader(va_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
     tr_loader = DataLoader(tr_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
     ho_loader = DataLoader(ho_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
@@ -848,6 +875,7 @@ def main() -> None:
     step = 0
     start_epoch = 1
     best_equiv = 0.0
+    stage2_on = False
     if args.resume:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         model.load_state_dict(ck["model_state_dict"])
@@ -875,6 +903,11 @@ def main() -> None:
             print("candidate cache empty; will be built at the first margin epoch", flush=True)
 
     for epoch in range(start_epoch, args.epochs + 1):
+        if args.deadline:
+            left = (datetime.fromisoformat(args.deadline) - datetime.now()).total_seconds()
+            if left < 0:
+                print(f"deadline {args.deadline} reached; stopping before epoch {epoch}", flush=True)
+                break
         model.train()
         t0 = time.time()
         run = 0.0
@@ -882,7 +915,10 @@ def main() -> None:
         run_acc = 0.0
         run_nopos = 0
         run_samp = 0
-        use_margin = args.loss == "margin" and (args.stage2_from == 0 or epoch >= args.stage2_from)
+        use_margin = (
+            args.loss == "margin" or stage2_on
+        ) and (args.stage2_from == 0 or epoch >= args.stage2_from)
+        active_loader = stage2_loader if (use_margin and stage2_loader is not None) else train_loader
         if use_margin and cand_cache.path is not None:
             stale = (
                 not cand_cache.loaded
@@ -913,7 +949,7 @@ def main() -> None:
                     flush=True,
                 )
 
-        for batch in train_loader:
+        for batch in active_loader:
             images = batch["image"].to(device, non_blocking=True)
             tokens = batch["tokens"].to(device, non_blocking=True)
             opt.zero_grad(set_to_none=True)
@@ -943,7 +979,7 @@ def main() -> None:
             run += loss.item()
             nb += 1
             if nb % 100 == 0:
-                print(f"  e{epoch} {nb}/{len(train_loader)} loss {run/nb:.4f} "
+                print(f"  e{epoch} {nb}/{len(active_loader)} loss {run/nb:.4f} "
                       f"lr {opt.param_groups[0]['lr']:.2e} ({time.time()-t0:.0f}s)", flush=True)
         print(f"epoch {epoch}: train loss {run/max(1,nb):.4f} ({time.time()-t0:.0f}s)", flush=True)
         if use_margin:
@@ -987,6 +1023,23 @@ def main() -> None:
             else:
                 print(f"  encoder spread (higher = more image-dependent): {t['enc_spread']:.4f}", flush=True)
             acc = h["equiv"]
+            if args.auto_stage2 and args.loss == "ce" and not stage2_on:
+                # Gate on the *training* split: that is where a correct candidate
+                # must first exist.  Waiting for it on Ext J would never trigger.
+                if t["topk"] >= args.stage2_topk:
+                    stage2_on = True
+                    print(
+                        f"  switching to the margin loss from epoch {epoch + 1}: "
+                        f"top-{args.beam} hit rate on training images reached "
+                        f"{t['topk']:.4f} (>= {args.stage2_topk})",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"  stage 2 still locked: top-{args.beam} hit rate {t['topk']:.4f} "
+                        f"< {args.stage2_topk}",
+                        flush=True,
+                    )
             if acc > best_equiv:
                 best_equiv = acc
             torch.save(

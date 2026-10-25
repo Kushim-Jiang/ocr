@@ -1079,7 +1079,63 @@ python -m tools.eval_gen --checkpoint temp/gen/full64_last.pt \
 `same_glyph(数据集标签, lv1)` 只有 **33%** ——这个数字衡量的是"解析有多深"，
 不是对错。任何跨约定比较都无效；指标只在同一约定内自洽。
 
-## 5.8 下一步
+## 5.8 夜间训练（2026-10-25 19:33 → 次日 08:40 硬截止）
+
+### 参数依据
+
+先测速度再定 epoch 数，不猜：
+
+| 量 | 实测 |
+| --- | --- |
+| 单步（batch 96, 64px, 6 workers） | **0.23 s** |
+| 一个 epoch（2659 步） | **10.3 min** |
+| 可用时间（19:33→08:40） | 13.1 h = 786 min |
+| **定 60 epoch** | ≈ 11 h，07:00 前后结束，留 1.5 h 余量 |
+
+（先前用小数据集测出 0.55 s/step 是错的——worker 启动开销占了主导；
+真实数据集上是 0.23 s/step，所以 epoch 数从 28 提到 60。）
+
+```bash
+python -m tools.train_gen --image-size 64 --embed-dim 256 \
+  --enc-depth 2 --dec-depth 3 --num-heads 8 --batch-size 96 --lr 4e-4 \
+  --epochs 60 --workers 6 --eval-every 2 --eval-samples 200 --beam 4 \
+  --loss ce --auto-stage2 --stage2-topk 0.10 \
+  --cand-k 4 --cand-diverse --cand-cache temp/gen/cands \
+  --cand-refresh-rows 3000 --cand-refresh 2 \
+  --canon-labels --seed 11 --run-name night1 --save-dir temp/gen \
+  --deadline 2026-10-26T08:40:00
+```
+
+启动脚本：[`tools/run_night.ps1`](tools/run_night.ps1)（detached，脱离会话存活）。
+
+### 为什么整夜只跑 stage 1
+
+stage 1（CE）必须先让模型**偶尔写出正确串**，否则结构化损失没有正样本可抬。
+门槛 `--stage2-topk 0.10` 用**训练集**的 top-K 命中率触发（用 Ext J 触发永远不会到）。
+触发了就自动切 stage-2 并只用缓存覆盖的 3000 行训练（否则 98% 的批次要走实时解码，4.4× 成本）。
+
+### 明早先看这五个数（按顺序）
+
+日志 `temp/gen/night1.log`，每 2 epoch 一行：
+
+1. **`encoder spread`** —— 低于 `1e-4` 说明模型彻底不看图，loss 再低也无意义。开头几 epoch 从 0.055 降到 0.019 是在正常收敛范围内，但要盯住是否趋近 0。
+2. **`fit(train imgs)`** —— 训练集准确率。这是"结构能不能学"的唯一判据。
+3. **`in-domain`** —— 同分布留出集。与 `fit` 的差距 = 过拟合程度。
+4. **`EXT J`** —— 零样本。这是最终目标。
+5. **`correct IDS anywhere in beam-4`** —— 结构化损失的前提。
+
+### 判据（照 5.7.7）
+
+| 观察 | 结论 | 下一步 |
+| ---- | ---- | ------ |
+| `fit` 仍 ≈0 且 `encoder spread` ≈0 | 图像盲塌缩 | 降 lr / 去 dropout / 加梯度裁剪，重跑短程 |
+| `fit` 仍 ≈0 但 spread 正常 | 欠拟合或结构不足 | 加长训练 / 加深 encoder |
+| `fit` 高（>0.5）而 `EXT J` = 0 | 过拟合 | 换 128px + 更强增强；合成数据 |
+| `fit` 高且 `EXT J` 开始非零 | 正常 | 继续，并测 stage-2 的增益 |
+| `top-K`（train）非零但 top-1 低 | **结构化损失该上场了** | 短程 A/B：`--loss margin` vs `--loss ce`，同一步数预算 |
+
+
+## 5.9 下一步
 
 当前阻塞点只有一个：**模型连训练集都没拟合过**（`fit(train imgs)` = 0）。
 
