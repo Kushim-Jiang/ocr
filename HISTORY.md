@@ -1114,6 +1114,42 @@ stage 1（CE）必须先让模型**偶尔写出正确串**，否则结构化损�
 门槛 `--stage2-topk 0.10` 用**训练集**的 top-K 命中率触发（用 Ext J 触发永远不会到）。
 触发了就自动切 stage-2 并只用缓存覆盖的 3000 行训练（否则 98% 的批次要走实时解码，4.4× 成本）。
 
+### 晚间实测结果（epoch 2，即 5318 步）
+
+**这是本仓库历史上生成式 seq2seq 第一次在 Ext J 上非零。** 此前整条路线的
+零样本指标一直是 0.0000（见 5.7.5 的曲线），对照部件分类器是 62%（含 oracle 结构）。
+
+| 指标 | 值 |
+| ---- | ---- |
+| train loss（epoch 1 末） | 3.81 → **1.21** |
+| **`fit(train imgs)`** | **0.4600**（strict 0.4450） |
+| **`in-domain`** | **0.3800**（strict 0.3750） |
+| **`EXT J`（零样本）** | **0.2300**（strict 0.1600） |
+| beam-4 命中：fit / in-domain / **EXT J** | 0.5550 / 0.4800 / **0.3550** |
+| `encoder spread` | **0.4833**（健康，无塌缩） |
+
+几个要点：
+
+1. **2 个 epoch 就有 23% 零样本准确率**，而且 `in-domain` 与 `EXT J` 只差 15 个点，
+   说明模型学到的是可迁移的部件书写规律，不是死记。
+2. **top-4 命中 0.5550 而 top-1 是 0.4600** —— 差距正是结构化损失的目标区间：
+   有 9.5% 的样本「正确答案在 beam 里但排不到第一」。这是第一次**实测到**
+   结构化损失有明确的工作空间（此前 top-K 恒为 0，它无从下手）。
+3. 之前所有的 0% 都是几件事叠加：`<UNK>` 污染的目标（5.6）、步数严重不足
+   （600 步）、以及 64px 之下更大的模型反而更难收敛。修掉前两个后立刻见效。
+
+### 一个配置错误（已被拦下）
+
+`--auto-stage2` 在 epoch 2 末被 top-4=0.555 触发，准备切到 stage 2。
+但 stage 2 只用候选缓存覆盖的 3000 行训练（否则 98% 的批次要走实时解码，4.4× 成本），
+那会把「255k 行 × 58 epoch」换成「31 batch × 58 epoch」，等于毁掉整夜。
+
+处理：kill 后用 `--resume night1_last.pt` 续训，**关掉 auto-stage2**，
+保住全量数据跑到 epoch 58。结构化损失的收益改用明天的短程受控 A/B 来测。
+
+教训：自动切阶段必须同时保证**数据规模不缩水**，否则它会在模型刚开始学好时
+把训练集砍掉两个数量级。
+
 ### 明早先看这五个数（按顺序）
 
 日志 `temp/gen/night1.log`，每 2 epoch 一行：
@@ -1134,41 +1170,69 @@ stage 1（CE）必须先让模型**偶尔写出正确串**，否则结构化损�
 | `fit` 高且 `EXT J` 开始非零 | 正常 | 继续，并测 stage-2 的增益 |
 | `top-K`（train）非零但 top-1 低 | **结构化损失该上场了** | 短程 A/B：`--loss margin` vs `--loss ce`，同一步数预算 |
 
+（epoch 2 时 top-4 有 0.555、top-1 只有 0.460，已经落入最后一行：有 9.5% 的样本
+正确答案在 beam 里但排不到第一。明早应优先做这个 A/B。）
+
 
 ## 5.9 下一步
 
-当前阻塞点只有一个：**模型连训练集都没拟合过**（`fit(train imgs)` = 0）。
+### 明早第一件事：结构化损失的受控 A/B
 
-注意：此前所有 0% 的读数都作废——它们是在被 `<UNK>` 污染的损失上跑的（5.6）。
-但 0% 这个结论本身仍然成立，因为修好之后重测仍是 0，
-而且**训练集上也是 0**——说明是欠拟合，不是评测口径问题。
+epoch 2 时 train top-4 = 0.5550、top-1 = 0.4600，**9.5% 的样本正确答案在 beam 里
+但排不到第一**。这是第一次实测到结构化损失有明确的工作空间。
+所以优先做同预算 A/B（各 2-3 epoch，从 `night1_last.pt` 起）：
+
+```bash
+# A（对照）
+python -m tools.train_gen ... --loss ce --resume temp/gen/night1_last.pt --epochs +3
+
+# B（结构化损失）
+python -m tools.train_gen ... --loss margin --cand-k 4 --cand-cache temp/gen/cands \
+  --cand-refresh-rows 20000 --cand-refresh 1 --resume temp/gen/night1_last.pt --epochs +3
+```
+
+看 `EXT J` 的 top-1 是否追上 beam-4 命中率（即那 9.5% 有没有被吃掉）。
+
+### 其后
+
+`fit` 已经不是阻塞点了（epoch 2 就有 0.46）。下一步按新的瓶颈排序：
+
+1. **分辨率**：64px 只有 4 个 memory token，整字时每个部件 ~20px。
+   `EXT J` 与 `in-domain` 目前只差 15 个点，过拟合不严重，所以优先级是
+   **换 128px 重训**（源图就是 128px，`image_size` 直接改，无需重渲染），
+   预期 4× memory token、约 2.5× 训练时间。
+2. **数据规模**：目前只用了 255k 样本里的 102k 个不同字，每字 2.6 种写法。
+   若 128px 后还需要提升，考虑把 `data_hi` / 多字体数据接进来。
+3. **结构化损失**：先把上面那个 A/B 做完，再决定是否常驻。
+4. **beam 宽度**：top-4 已到 0.555 而 top-1 是 0.46，加宽 beam 也能直接吃到一部分，
+   但那是解码技巧不是模型能力，优先级低于分辨率。
 
 ### 推荐执行顺序
 
-1. **拟合闸门**：`--max-train 2000 --loss ce`，看 `fit(train imgs)` 能否爬到高位。
-   几分钟即可，只回答「这套结构能不能学」，与泛化无关。
-2. 闸门通过后开长跑，每评测点同时看三个数和 top-K：
-   - `fit` 不涨 → 容量或分辨率问题
-   - `fit` 高而 `EXT J` 为 0 → 过拟合
-   - `top-K` 为 0 → stage 2 还不能开始（没有正样本可抬）
-3. `top-K` 一旦明显非零，切 `--loss margin --stage2-from <当前 epoch> --cand-cache ...`。
-4. 分辨率按 5.7.7 的判据走；源图就是 128px，不必重渲染。
-5. 任何新实验都必须报 top-K，否则无法判断结构化损失还有没有空间。
+1. **结构化损失 A/B**（见上，2-3 epoch，同预算）。
+2. **128px 重训**，用本轮验证过的配方，只改 `--image-size 128`。
+3. 每评测点仍要看四个数：`fit` / `in-domain` / `EXT J` / `beam-4 命中` / `encoder spread`，
+   判据见 5.7.7 与 5.8。`encoder spread` 低于 `1e-4` 一律先查图像盲塌缩。
+4. 任何新实验都必须报 top-K，否则无法判断结构化损失还有没有空间。
 
-### 一条命令（stage 1）
+### 本轮实际使用的命令（可作为模板）
 
 ```bash
 python -m tools.train_gen --image-size 64 --embed-dim 256 --enc-depth 2 \
-  --dec-depth 3 --batch-size 96 --epochs 24 --lr 4e-4 --workers 5 \
-  --eval-every 2 --eval-samples 400 --beam 4 --seed 11 \
-  --loss ce --cand-cache temp/gen/cands --run-name full64 --save-dir temp/gen
+  --dec-depth 3 --num-heads 8 --batch-size 96 --lr 4e-4 --epochs 58 \
+  --workers 6 --eval-every 2 --eval-samples 200 --beam 4 \
+  --loss ce --canon-labels --seed 11 --run-name night1 --save-dir temp/gen \
+  --resume temp/gen/night1_last.pt --deadline 2026-10-26T08:40:00
 ```
 
-### 切换到 stage 2
+### 切换到 stage 2（注意数据规模）
 
 ```bash
-python -m tools.train_gen ...（同样的超参）--run-name full64 \
-  --loss margin --stage2-from <下一 epoch> --cand-k 4 --cand-diverse \
-  --cand-refresh 1 --cand-refresh-rows 8000 --canon-labels \
-  --resume temp/gen/full64_last.pt
+python -m tools.train_gen ... --loss margin --cand-k 4 --cand-diverse \
+  --cand-cache temp/gen/cands --cand-refresh-rows 20000 --cand-refresh 1 \
+  --resume temp/gen/night1_last.pt
 ```
+
+**`--cand-refresh-rows` 决定 stage 2 的实际训练集大小。** 设成 3000 就是把
+255k 行换成 31 batch/epoch；设成 20000 是 208 batch/epoch。这一项必须显式按预算挑，
+不能沿用默认（见 5.8「一个配置错误」）。
