@@ -59,13 +59,31 @@ class IdsGrammar:
                 self.is_br_close[tid] = True
             elif tok.startswith("[") and tok.endswith("]"):
                 self.is_param[tid] = True
-            else:
+            elif self._is_node(tok):
                 self.is_leaf[tid] = True
+            # Anything else -- e.g. "-", which only exists inside a stroke chain
+            # or a bracket parameter -- is not a node.  Treating such tokens as
+            # leaves let the decoder emit `⿱-⿰…`, which the parser then rejects,
+            # so "grammar-constrained" output was not always parseable.  The
+            # alphabet is defined by what the parser accepts, not by exclusion.
 
         self._open_mask = ~self.is_special
         self._open_mask[eos_id] = False
         self._node_mask = self.is_idc | self.is_leaf | self.is_param | self.is_br_open
-        self._cache: dict[tuple[tuple[int, ...], int], torch.Tensor] = {}
+        self._table: dict[str, torch.Tensor] = {}
+
+    @staticmethod
+    def _is_node(tok: str) -> bool:
+        """True if *tok* on its own is a complete IDS node."""
+        try:
+            from idsparser.parser import parse_node
+
+            node = parse_node(tok)
+        except Exception:  # noqa: BLE001
+            return False
+        from idsparser.parser import IDSComposite
+
+        return not isinstance(node, IDSComposite)
 
     # ── transitions ─────────────────────────────────────────────────────
     @staticmethod
@@ -82,9 +100,9 @@ class IdsGrammar:
         if depth > 0:
             if bool(self.is_br_close[tid]):
                 return stack, 0
-            if bool(self.is_special[tid]):
-                return None
-            return stack, depth
+            if bool(self.is_param[tid]):
+                return stack, depth
+            return None
         if bool(self.is_br_open[tid]):
             return stack, 1
         if bool(self.is_param[tid]):
@@ -99,21 +117,45 @@ class IdsGrammar:
             new.pop()
         return new, 0
 
+    def mask_type(self, stack: list[int], depth: int) -> int:
+        """Which of the three masks applies.  ``<EOS>`` only when complete.
+
+        Every reachable prefix is one of exactly three cases -- inside a bracket
+        parameter, a complete tree, or mid-node -- so the mask is an integer, not
+        a tensor.  Building a fresh mask per hypothesis per step was costing a
+        ``clone()`` B*beam times every decoding step, which made constrained
+        decoding the bottleneck rather than the GPU.
+        """
+        if depth > 0:
+            return 0
+        if not stack:
+            return 1
+        return 2
+
     def mask(self, stack: list[int], depth: int, device) -> torch.Tensor:
         """Whether each token id may follow this prefix (``<EOS>`` iff complete)."""
-        key = (tuple(stack), depth)
-        hit = self._cache.get(key)
+        table = self.mask_table(device)
+        return table[self.mask_type(stack, depth)]
+
+    def mask_table(self, device) -> torch.Tensor:
+        """The three masks as one ``(3, vocab)`` tensor, cached per device."""
+        key = str(device)
+        hit = self._table.get(key)
         if hit is not None:
             return hit
-        if depth > 0:
-            m = self._open_mask.clone()
-        elif not stack:
-            m = torch.zeros(self.vocab, dtype=torch.bool)
-            m[self.eos_id] = True
-        else:
-            m = self._node_mask.clone()
-        self._cache[key] = m
-        return m
+        open_mask = ~self.is_special
+        open_mask[self.eos_id] = False
+        complete = torch.zeros(self.vocab, dtype=torch.bool)
+        complete[self.eos_id] = True
+        node = self.is_idc | self.is_leaf | self.is_param | self.is_br_open
+        # Inside a bracket parameter nothing that starts a node may appear: the
+        # tokenizer emits complete `[...]` parameters as single tokens, so
+        # allowing operators there let the decoder build `[#(S)#(SH)⿹一口[#(S)]…`,
+        # which nests without bound and runs to max_len without terminating.
+        inner = self.is_param | self.is_br_close
+        table = torch.stack([inner, complete, node]).to(device)
+        self._table[key] = table
+        return table
 
 
 @torch.no_grad()
@@ -128,6 +170,7 @@ def constrained_beam(
     len_alpha: float = 0.0,
     grammar: IdsGrammar | None = None,
     return_n: int = 1,
+    memory: torch.Tensor | None = None,
 ):
     """Beam search over well-formed IDS only; returns sequences ending in EOS.
 
@@ -140,7 +183,7 @@ def constrained_beam(
     B = images.shape[0]
     gram = grammar or IdsGrammar(id_to_token, eos_id)
 
-    mem = model.encoder(images).repeat_interleave(beam, dim=0)
+    mem = (memory if memory is not None else model.encoder(images)).repeat_interleave(beam, dim=0)
     seq = torch.full((B * beam, 1), bos_id, dtype=torch.long, device=device)
     scores = torch.full((B * beam,), float("-inf"), device=device)
     scores[::beam] = 0.0
@@ -176,12 +219,14 @@ def constrained_beam(
         if not alive.any():
             break
 
-        allow = torch.empty((B * beam, gram.vocab), dtype=torch.bool, device=device)
-        for h in range(B * beam):
-            if alive[h]:
-                allow[h] = gram.mask(states[h], depths[h], device)
-            else:
-                allow[h] = False
+        table = gram.mask_table(device)
+        types = torch.tensor(
+            [gram.mask_type(states[h], depths[h]) for h in range(B * beam)],
+            dtype=torch.long,
+            device=device,
+        )
+        allow = table[types]
+        allow[~alive] = False
         cand = scores.unsqueeze(1) + logp.masked_fill(~allow, float("-inf"))
 
         flat = cand.view(B, beam * cand.shape[1])
@@ -189,34 +234,38 @@ def constrained_beam(
         parent = torch.div(topk_i, cand.shape[1], rounding_mode="floor")
         token = topk_i % cand.shape[1]
 
-        new_seq = torch.zeros((B, beam, T + 1), dtype=torch.long, device=device)
-        new_score = torch.full((B, beam), float("-inf"), device=device)
+        # Gather the parent hypotheses in one op instead of copying B*beam rows.
+        src_idx = (torch.arange(B, device=device)[:, None] * beam + parent).reshape(-1)
+        new_seq = torch.zeros((B * beam, T + 1), dtype=torch.long, device=device)
+        new_seq[:, :T] = seq[src_idx]
+        new_seq[:, T] = token.reshape(-1)
+
+        new_score = topk_s.reshape(-1)
         new_states: list[list[int]] = [gram.start() for _ in range(B * beam)]
         new_depths = [0] * (B * beam)
         new_alive = torch.zeros(B * beam, dtype=torch.bool, device=device)
+        valid = torch.zeros(B * beam, dtype=torch.bool, device=device)
 
-        for b in range(B):
-            base = b * beam
-            k_out = 0
-            for j in range(beam):
-                if k_out >= beam or not torch.isfinite(topk_s[b, j]):
-                    break
-                src = base + int(parent[b, j])
-                tid = int(token[b, j])
-                st = gram.advance(states[src], depths[src], tid)
-                if st is None:
-                    continue
-                h = base + k_out
-                new_seq[b, k_out, :T] = seq[src]
-                new_seq[b, k_out, T] = tid
-                new_score[b, k_out] = topk_s[b, j]
-                new_states[h] = st[0]
-                new_depths[h] = st[1]
+        finite = torch.isfinite(new_score).cpu().tolist()
+        tokens = new_seq[:, T].cpu().tolist()
+        srcs = src_idx.cpu().tolist()
+        for h in range(B * beam):
+            if not finite[h]:
+                continue
+            src = srcs[h]
+            tid = tokens[h]
+            st = gram.advance(states[src], depths[src], tid)
+            if st is None:
+                continue
+            new_states[h] = st[0]
+            new_depths[h] = st[1]
+            valid[h] = True
+            if tid != eos_id:
                 new_alive[h] = True
-                k_out += 1
+        new_score = torch.where(valid, new_score, torch.full_like(new_score, float("-inf")))
 
-        seq = new_seq.view(B * beam, T + 1)
-        scores = new_score.view(B * beam)
+        seq = new_seq
+        scores = new_score
         alive = new_alive
         states = new_states
         depths = new_depths

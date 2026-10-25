@@ -96,3 +96,48 @@ def test_no_idc_allowed_after_complete_tree():
 
 def test_every_idc_has_arity():
     assert all(v in (2, 3) for v in IDC_ARITY.values())
+
+
+def test_punctuation_inside_primitives_is_not_a_node():
+    """`-` occurs inside `#(一-𠃍𠄌)` and `[1:]` but is not an IDS node.
+
+    Classifying every non-IDC token as a leaf let the decoder emit `⿱-⿰…`,
+    which the parser rejects -- so "grammar-constrained" output was not always
+    parseable.  The alphabet must be defined by what the parser accepts.
+    """
+    tokens = ["<BOS>", "<EOS>", "<PAD>", "<UNK>", "⿰", "木", "[", "]", "[1:]", "-"]
+    id2 = {i: t for i, t in enumerate(tokens)}
+    g = IdsGrammar(id2, 1)
+    dash = tokens.index("-")
+    one = tokens.index("1:") if "1:" in tokens else None
+    assert not bool(g.is_leaf[dash])
+    assert not bool(g.is_idc[dash])
+    assert bool(g.is_leaf[tokens.index("木")])
+    assert one is None
+
+
+def test_bracket_interior_admits_no_operators():
+    """Bracket parameters are single tokens; nesting nodes inside them diverged.
+
+    Allowing operators after `[` let the decoder build
+    `[#(S)#(SH)⿹一口[#(S)]…`, which never closes and runs to max_len.
+    """
+    tokens = ["<BOS>", "<EOS>", "<PAD>", "<UNK>", "⿰", "木", "[", "]", "[1:]", "-"]
+    id2 = {i: t for i, t in enumerate(tokens)}
+    g = IdsGrammar(id2, 1)
+    mask = g.mask_table("cpu")[g.mask_type([1], 1)]
+    assert bool(mask[tokens.index("[1:]")])
+    assert bool(mask[tokens.index("]")])
+    assert not bool(mask[tokens.index("⿰")])
+    assert not bool(mask[tokens.index("木")])
+    assert not bool(mask[tokens.index("<EOS>")])
+
+
+def test_mask_table_has_three_rows_cached_per_device():
+    tokens = ["<BOS>", "<EOS>", "<PAD>", "<UNK>", "⿰", "木", "[1:]"]
+    id2 = {i: t for i, t in enumerate(tokens)}
+    g = IdsGrammar(id2, 1)
+    t1 = g.mask_table("cpu")
+    t2 = g.mask_table("cpu")
+    assert t1 is t2
+    assert t1.shape == (3, len(tokens))

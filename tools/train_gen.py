@@ -259,7 +259,13 @@ def _structured_step(
     from tools.target_set import same_glyph as _accept
 
     accept = accept or _accept
-    model.eval()
+    # Candidates must be generated *with* dropout active, and scored under the
+    # same conditions.  Generation under eval() and scoring under train() would
+    # compare log-probabilities drawn from two different distributions, and the
+    # hinge works on exactly that difference.
+    was_training = model.training
+    model.train()
+    memory = model.encoder(images)
     cands = constrained_beam(
         model,
         images,
@@ -270,13 +276,16 @@ def _structured_step(
         max_len=model.decoder.max_seq_len,
         grammar=IdsGrammar(tok._id_to_token, tok.eos_id),
         return_n=cand_k,
+        memory=memory,
     )
-    model.train()
 
     B = images.shape[0]
     flat: list[list[int]] = [c for row in cands for c in row]
-    logp = _score_candidates(model, images.repeat_interleave(cand_k, 0), flat, tok, device, tok.vocab_size)
-    logp = logp.view(B, cand_k)
+    logp = _score_candidates(
+        model, memory.repeat_interleave(cand_k, 0), flat, tok, tok.vocab_size
+    ).view(B, cand_k)
+    if not was_training:
+        model.eval()
 
     accepted = torch.zeros((B, cand_k), dtype=torch.bool, device=device)
     for b in range(B):
@@ -369,25 +378,34 @@ def structural_margin_loss(logp: torch.Tensor, accepted: torch.Tensor, margin: f
 
 
 def _score_candidates(
-    model, images: torch.Tensor, cands: list[list[int]], tok, device, vocab: int
+    model,
+    memory: torch.Tensor,
+    cands: list[list[int]],
+    tok,
+    vocab: int,
 ) -> torch.Tensor:
-    """Teacher-forced sequence log-probability of each candidate, with grad."""
+    """Teacher-forced sequence log-probability of each candidate, with grad.
+
+    Takes the encoder memory rather than raw images: the same image is scored
+    against K candidates, and re-running the Swin encoder K times would multiply
+    the dominant cost of the step by K for no benefit.
+    """
     B = len(cands)
     width = max(1, max(len(c) for c in cands))
     padded = [c + [tok.pad_id] * (width - len(c)) for c in cands]
-    ids = torch.tensor(padded, dtype=torch.long, device=device)  # (B, width), EOS then pads
+    ids = torch.tensor(padded, dtype=torch.long, device=memory.device)
 
     L = width - 1
-    inp = torch.full((B, L), tok.pad_id, dtype=torch.long, device=device)
+    inp = torch.full((B, L), tok.pad_id, dtype=torch.long, device=memory.device)
     inp[:, 0] = tok.bos_id
     if L > 1:
         inp[:, 1:] = ids[:, : L - 1]
-    tgt = ids[:, 1:]  # (B, L): last column is the EOS of each candidate
+    tgt = ids[:, 1:]
     nll = F.cross_entropy(
-        model(images, inp).reshape(-1, vocab),
+        model.decoder(inp, memory).reshape(-1, vocab),
         tgt.reshape(-1),
         reduction="none",
-        ignore_index=tok.pad_id,  # positions after EOS contribute zero
+        ignore_index=tok.pad_id,
     ).view(B, L)
     return -nll.sum(dim=1)
 

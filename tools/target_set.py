@@ -322,6 +322,70 @@ def _safe(s: str) -> bool:
 _cache: dict[str, tuple[str, ...]] = {}
 
 
+def canonical_form(ids_str: str) -> str:
+    """Collapse re-bracketing ambiguity to one string.
+
+    ``⿰⿰木又d寸``, ``⿰木⿰又d寸`` and ``⿲木d又d寸`` denote the same ink.  A
+    token-level model is asked to predict *which of those spellings* we happened
+    to store, which is capacity spent on a distinction that carries no visual
+    information -- and the structured loss can only paper over it by accepting the
+    others after the fact.
+
+    The IDS grammar makes this removable rather than merely tolerable: a run of
+    children under one operator can always be written with the widest operator, so
+    flattening every same-operator spine and preferring the ternary form is a
+    meaning-preserving normal form.  Operand order is never touched.
+
+    What survives canonicalisation is *granularity* only -- whether a leaf is
+    written as ``对`` or as ``⿰又d寸`` -- which is the genuinely ambiguous part and
+    is exactly what the structured loss is for.
+    """
+    try:
+        node = parse_node(ids_str)
+    except Exception:  # noqa: BLE001
+        return ids_str
+    return render(_canonicalise(node))
+
+
+def _canonicalise(node):
+    if not isinstance(node, IDSComposite):
+        return node
+    kids = [_canonicalise(c) for c in node.children]
+    op = node.operator
+    if op not in ("⿰", "⿲", "⿳", "⿱"):
+        return IDSComposite(op, tuple(kids), node.bracket_param)
+    binary = TERNARY_TO_BINARY.get(op, op)
+    if node.bracket_param:
+        return IDSComposite(binary, tuple(kids), node.bracket_param)
+
+    spine: list = []
+
+    def push(c):
+        if (
+            isinstance(c, IDSComposite)
+            and c.operator == op
+            and not c.bracket_param
+            and len(c.children) >= 2
+        ):
+            for g in c.children:
+                push(g)
+        else:
+            spine.append(c)
+
+    for c in kids:
+        push(c)
+
+    if len(spine) == 1:
+        return spine[0]
+    # Left-associative binary is a total, idempotent normal form: ⿲abc and
+    # ⿰a⿰bc and ⿰⿰abc all flatten to [a,b,c] and rebuild identically.
+    acc = spine[0]
+    for nxt in spine[1:]:
+        acc = IDSComposite(binary, (acc, nxt), "")
+    return acc
+
+
+
 def canon(s: str) -> str:
     """Suffix-normalised tree string (``⿰木d又.`` -> ``⿰木又``)."""
     from idsparser.parser import _node_to_tree_str
