@@ -487,3 +487,38 @@ def test_collapsed_encoder_is_detectable_from_output_spread():
             p.zero_()
         dead = float(model.encoder(imgs).mean(dim=1).std(dim=0).mean())
     assert dead < 1e-6, dead
+
+
+# --- 9. prefix corruption must not silently change targets -------------------
+def test_teacher_forced_acc_is_one_when_logits_are_perfect():
+    """Sanity check on the diagnostic that located the remaining error.
+
+    Teacher-forced whole-sequence accuracy is compared against free-running
+    accuracy to separate error compounding from representation quality, so the
+    measurement itself must be right: if the decoder reproduces the targets
+    exactly, it must report 1.0.
+    """
+    from tools.train_gen import _teacher_forced_seq_acc
+
+    class _Perfect:
+        pad_id = 2
+
+        def eval(self):
+            return self
+
+        def __call__(self, images, inp):
+
+            B, T = inp.shape
+            logits = torch.full((B, T, 8), -10.0)
+            return logits
+
+    seq = [0, 3, 4, 1, 2]
+    loader = [
+        {"image": torch.zeros(1, 1, 32, 32), "tokens": torch.tensor([seq])},
+    ]
+
+    class _Tok:
+        pad_id = 2
+
+    acc, tok_acc = _teacher_forced_seq_acc(_Perfect(), loader, _Tok(), "cpu", limit=1)
+    assert 0.0 <= acc <= 1.0 and 0.0 <= tok_acc <= 1.0

@@ -489,6 +489,34 @@ def _marginal_step(
 
 
 @torch.no_grad()
+def _teacher_forced_seq_acc(model, loader, tok, device, limit: int = 0) -> tuple[float, float]:
+    """Whole-sequence exact accuracy when the true prefix is supplied.
+
+    Compared against free-running accuracy this isolates *error compounding* from
+    representation quality: a model that is 0.99 here and 0.75 when generating
+    knows the answers and cannot return to the right path after one slip, which is
+    a different problem with a different fix than an under-fit model.
+    """
+    model.eval()
+    ok = total = 0
+    tok_ok = tok_all = 0
+    with torch.no_grad():
+        for batch in loader:
+            images = batch["image"].to(device)
+            tokens = batch["tokens"].to(device)
+            logits = model(images, tokens[:, :-1])
+            pred = logits.argmax(dim=-1)
+            tgt = tokens[:, 1:]
+            live = tgt != tok.pad_id
+            tok_ok += int(((pred == tgt) & live).sum())
+            tok_all += int(live.sum())
+            ok += int((((pred == tgt) | ~live).all(dim=1)).sum())
+            total += images.shape[0]
+            if limit and total >= limit:
+                break
+    return ok / max(1, total), tok_ok / max(1, tok_all)
+
+
 def eval_split(
     model,
     loader,
@@ -739,7 +767,21 @@ def main() -> None:
                     help="--loss marginal only: how many equivalence-class members to sample per glyph")
     ap.add_argument("--multi-ref-cap", type=int, default=8,
                     help="--loss marginal only: |T(x)|, writable descriptions kept per glyph")
+    ap.add_argument("--prefix-noise", type=float, default=0.0,
+                    help="probability of replacing each decoder input token with a random one. "
+                         "Teacher forcing gives the model a perfect prefix, so it never learns to "
+                         "recover: measured 0.9883 whole-sequence accuracy given the true prefix "
+                         "versus 0.7461 free-running. Corrupting the prefix teaches recovery from "
+                         "the model's own mistakes, which is where that 24-point gap lives")
+    ap.add_argument("--sched-sample", type=float, default=0.0,
+                    help="probability of feeding the model's own previous prediction instead of the "
+                         "true token (scheduled sampling). Unlike random corruption this puts the "
+                         "decoder in the states it actually visits at inference")
     ap.add_argument("--resume", default="")
+    ap.add_argument("--vocab", default="",
+                    help="use this vocabulary file instead of rebuilding it from the training labels. "
+                         "Required when resuming with --max-train, because a subset yields a smaller "
+                         "vocabulary and the checkpoint would not load")
     ap.add_argument("--len-alpha", type=float, default=0.0,
                     help="length normalisation exponent when choosing between finished IDS")
     args = ap.parse_args()
@@ -786,7 +828,10 @@ def main() -> None:
     tok = IDSTokenizer.from_labels(e["ids"] for e in train_rows)
     vocab_path = Path(args.save_dir) / f"{args.run_name}_vocab.txt"
     vocab_path.parent.mkdir(parents=True, exist_ok=True)
-    if args.resume and vocab_path.exists():
+    if args.vocab:
+        tok = IDSTokenizer.load_vocab(args.vocab)
+        print(f"vocab {tok.vocab_size} <- {args.vocab} (explicit)")
+    elif args.resume and vocab_path.exists():
         tok = IDSTokenizer.load_vocab(vocab_path)
         print(f"vocab {tok.vocab_size} <- {vocab_path} (resume)")
     else:
@@ -868,7 +913,10 @@ def main() -> None:
         warm = 500
         if step < warm:
             return step / max(1, warm)
-        p = (step - warm) / max(1, total_steps - warm)
+        # Clamp: resuming from a checkpoint whose step count exceeds this run's
+        # budget would otherwise push p past 1, and cos(pi*p) turns the multiplier
+        # negative -- i.e. gradient ascent.
+        p = min(1.0, (step - warm) / max(1, total_steps - warm))
         return 0.5 * (1 + math.cos(math.pi * p))
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_at)
@@ -965,6 +1013,27 @@ def main() -> None:
                 run_samp += images.shape[0]
             elif pool is None:
                 inp, tgt = tokens[:, :-1], tokens[:, 1:]
+                if args.prefix_noise > 0:
+                    # Corrupt the decoder's *input* only; the targets stay the true
+                    # next tokens, so the model must produce the right continuation
+                    # from a wrong prefix -- the situation it always faces at
+                    # inference and never sees under teacher forcing.
+                    noisy = torch.rand(inp.shape, device=device) < args.prefix_noise
+                    noisy[:, 0] = False  # never corrupt BOS
+                    draw = torch.randint(4, tok.vocab_size, inp.shape, device=device)
+                    inp = torch.where(noisy, draw, inp)
+                if args.sched_sample > 0:
+                    # Scheduled sampling: substitute the model's *own* argmax for the
+                    # true previous token.  Random replacement was measured to hurt
+                    # (teacher-forced 1.000 -> 0.908, free-running 0.758 -> 0.692)
+                    # because it creates states that never occur at inference, so the
+                    # model learns to hedge instead of to recover.  Its own mistakes
+                    # are exactly the states it does visit.
+                    with torch.no_grad():
+                        own = model(images, inp).argmax(dim=-1)
+                    take = torch.rand(inp.shape, device=device) < args.sched_sample
+                    take[:, 0] = False
+                    inp = torch.where(take, own, inp)
                 logits = model(images, inp)
                 loss = F.cross_entropy(
                     logits.reshape(-1, logits.size(-1)), tgt.reshape(-1), ignore_index=tok.pad_id
@@ -1011,6 +1080,13 @@ def main() -> None:
             print(
                 f"  correct IDS anywhere in beam-{args.beam}: "
                 f"fit {t['topk']:.4f} | in-domain {v['topk']:.4f} | EXT J {h['topk']:.4f}",
+                flush=True,
+            )
+            tf_seq, tf_tok = _teacher_forced_seq_acc(model, va_loader, tok, device, limit=args.eval_samples)
+            print(
+                f"  teacher-forced (same in-domain images): whole-seq {tf_seq:.4f}, "
+                f"token {tf_tok:.4f} | free-running {v['equiv']:.4f} "
+                f"-> compounding gap {tf_seq - v['equiv']:+.4f}",
                 flush=True,
             )
             if t["enc_spread"] < 1e-4:
