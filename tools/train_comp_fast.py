@@ -115,6 +115,8 @@ def main() -> None:
     ap.add_argument("--depth", type=int, default=3)
     ap.add_argument("--width", type=int, default=32)
     ap.add_argument("--out", default="checkpoints/comp_cnn.pt")
+    ap.add_argument("--equiv", action="store_true",
+                    help="set-target loss: credit every class that equivalently describes the same part")
     args = ap.parse_args()
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -135,6 +137,22 @@ def main() -> None:
     torch.manual_seed(args.seed)
     model = ComponentCNN(len(classes), dim=args.dim, depth=args.depth, width=args.width).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+
+    mask = None
+    if args.equiv:
+        from tools.target_set import group_mask
+
+        t0 = time.time()
+        m = torch.tensor(group_mask(classes), dtype=torch.bool, device=device)
+        mask = m
+        sizes = m.sum(1).tolist()
+        sizes.sort()
+        multi = sum(1 for s in sizes if s > 1)
+        print(
+            f"equivalence groups: {multi}/{len(classes)} classes accept >1 description "
+            f"(median group {sizes[len(sizes)//2]}, max {sizes[-1]}, {time.time()-t0:.0f}s)",
+            flush=True,
+        )
     steps_per_epoch = len(train_ds) // args.batch_size
     sched = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=args.lr, total_steps=max(1, args.epochs * steps_per_epoch)
@@ -160,7 +178,13 @@ def main() -> None:
             y = y.to(device, non_blocking=True)
             x = augment(x, gen)
             logits = model(x)
-            loss = F.cross_entropy(logits, y, label_smoothing=0.05)
+            if mask is None:
+                loss = F.cross_entropy(logits, y, label_smoothing=0.05)
+            else:
+                # set-target CE: -log sum_{j in group(y)} p(j)
+                logp = F.log_softmax(logits, dim=-1)
+                sel = mask[y]
+                loss = -torch.logsumexp(logp.masked_fill(~sel, float("-inf")), dim=-1).mean()
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
@@ -180,21 +204,30 @@ def main() -> None:
     ho_loader = DataLoader(ho_ds, batch_size=1024, shuffle=False, num_workers=2)
     leaf_ok = 0
     preds: list[np.ndarray] = []
+    all_y: list[np.ndarray] = []
     with torch.no_grad():
         for x, y in ho_loader:
             p = model(x.to(device)).argmax(-1).cpu().numpy()
             preds.append(p)
-            leaf_ok += int((torch.from_numpy(p) == y).sum())
+            all_y.append(y.numpy())
     pred = np.concatenate(preds)
+    true = np.concatenate(all_y)
     gid = np.load(crops / f"{args.holdout}.glyph.npy", mmap_mode="r")[: len(pred)]
+
+    if mask is not None:
+        leaf_ok = int(mask.cpu().numpy()[true, pred].sum())
+        ok_leaf = mask.cpu().numpy()[true, pred]
+    else:
+        leaf_ok = int((pred == true).sum())
+        ok_leaf = pred == true
 
     n_leaf = len(pred)
     print(f"\nExtJ leaf accuracy: {leaf_ok / n_leaf:.4f}  ({n_leaf} crops)")
 
     # glyph-level: all crops of a glyph must be correct
     ok_per_glyph: dict[int, bool] = {}
-    for p, t, g in zip(pred, ho_ds.y, gid):
-        ok_per_glyph[int(g)] = ok_per_glyph.get(int(g), True) and (p == t)
+    for ok, g in zip(ok_leaf, gid):
+        ok_per_glyph[int(g)] = ok_per_glyph.get(int(g), True) and bool(ok)
     glyph_ok = sum(1 for v in ok_per_glyph.values() if v)
     n_glyph = max(1, len(ho_meta["glyphs"]))
     print(f"ExtJ glyph accuracy (all leaves correct): {glyph_ok / n_glyph:.4f}  ({n_glyph} glyphs)")
@@ -206,6 +239,9 @@ def main() -> None:
         "extj_glyphs": n_glyph,
         "leaf_acc": round(leaf_ok / n_leaf, 4),
         "glyph_acc": round(glyph_ok / n_glyph, 4),
+        "equiv": bool(args.equiv),
+        "epochs": args.epochs,
+        "limit": args.limit,
     }
     Path(args.out).with_suffix(".json").write_text(json.dumps(out, indent=2), encoding="utf-8")
     print(json.dumps(out, indent=2))
