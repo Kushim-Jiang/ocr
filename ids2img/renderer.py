@@ -35,9 +35,24 @@ except ImportError:
     _KAGE_PATH = str(Path(__file__).resolve().parent.parent / "temp" / "kage-engine-dev")
     if _KAGE_PATH not in sys.path:
         sys.path.insert(0, _KAGE_PATH)
-    from kage import Kage
-    from kage.components import Components
-    from kage.font.sans import Sans
+    try:
+        from kage import Kage
+        from kage.components import Components
+        from kage.font.sans import Sans
+    except ImportError:
+        # kage-engine is an optional, untracked dependency (temp/ is gitignored).
+        # Only KageRenderer needs it; layout/renderer tests must still run.
+        Kage = None
+        Components = None
+        Sans = None
+
+
+def _require_kage() -> None:
+    if Kage is None:
+        raise ImportError(
+            "kage-engine is required for this renderer. Clone it into "
+            "temp/kage-engine-dev (or pip install kage-engine)."
+        )
 
 import svgwrite
 from PIL import Image
@@ -113,6 +128,7 @@ class IDSRenderer:
         glyphwiki_dump: str | Path | None = None,
         font_cls=None,
     ):
+        _require_kage()
         self.engine = Kage(ignore_component_version=True)
         self.engine.font = (font_cls or Sans)()
 
@@ -379,8 +395,8 @@ class ZiToolsRenderer:
         kage_data = data.get("kage", "")
         if kage_data:
             try:
-                from kage.font.sans import Sans
 
+                _require_kage()
                 k = Kage(ignore_component_version=True)
                 k.font = Sans()
 

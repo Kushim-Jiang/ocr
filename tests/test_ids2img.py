@@ -91,6 +91,8 @@ class TestKageFormat:
 class TestRendering:
     @pytest.fixture
     def renderer(self):
+        # kage-engine is an optional, untracked dependency (temp/ is gitignored).
+        pytest.importorskip("kage", reason="kage-engine not installed")
         # Use GlyphWiki dump for reliable rendering
         dump = "temp/dump/dump_newest_only.txt"
         return IDSRenderer(glyphwiki_dump=dump)
