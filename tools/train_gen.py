@@ -30,7 +30,6 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
-from torch import nn
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 from PIL import Image
@@ -40,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from idsparser.parser import _tree_similarity, parse_node
 from model.model import IDSOCRModel
 from model.tokenizer import IDSTokenizer
+from tools.grammar_decode import IdsGrammar, constrained_beam
 from tools.target_set import target_set
 
 EXTJ = (0x323B0, 0x3347F)
@@ -144,6 +144,9 @@ class GlyphDS(Dataset):
                 [
                     transforms.RandomAffine(degrees=6, translate=(0.05, 0.05), scale=(0.92, 1.08)),
                     transforms.RandomPerspective(distortion_scale=0.06, p=0.3),
+                    transforms.GaussianBlur(3, sigma=(0.1, 1.2)),
+                    transforms.RandomAdjustSharpness(2.0, p=0.3),
+                    transforms.RandomAutocontrast(p=0.3),
                     transforms.Resize((size, size)),
                     transforms.ToTensor(),
                     transforms.Normalize(mean=[0.5], std=[0.5]),
@@ -236,69 +239,6 @@ def _marginal_step(model, pool: TargetPool, batch, images, tok, k: int, device) 
     return marginal_loss(logp, pool_n, k).mean()
 
 
-@torch.no_grad()
-def beam_decode(model, images, bos: int, eos: int, beam: int = 5, max_len: int = 64) -> list[list[int]]:
-    """Beam search over the model's own outputs (purely generative)."""
-    B = images.shape[0]
-    memory = model.encoder(images)  # (B, N, D)
-    # expand memory for beam search
-    mem = memory.repeat_interleave(beam, dim=0)
-    seq = torch.full((B * beam, 1), bos, dtype=torch.long, device=images.device)
-    scores = torch.full((B * beam,), -1e9, device=images.device)
-    scores[::beam] = 0.0
-    finished: list[tuple[float, list[int]]] = []
-    alive = torch.ones(B * beam, dtype=torch.bool, device=images.device)
-
-    for step in range(max_len - 1):
-        T = seq.shape[1]
-        x = model.decoder.token_embed(seq) + model.decoder.pos_embed[:, :T, :]
-        mask = model.decoder._causal_mask(T, images.device)
-        for block in model.decoder.blocks:
-            x = block(x, mem, self_mask=mask)
-        logits = model.decoder.lm_head(model.decoder.norm(x))[:, -1, :]
-        logp = torch.log_softmax(logits, dim=-1)
-
-        cand = scores.unsqueeze(1) + logp  # (B*beam, V)
-        cand[~alive] = -1e9
-        # per-image beam selection
-        cand = cand.view(B, beam * cand.shape[1])
-        topk_s, topk_i = cand.topk(beam, dim=1)
-        parent = torch.div(topk_i, logp.shape[1], rounding_mode="floor")
-        token = topk_i % logp.shape[1]
-
-        new_seq = torch.empty((B, beam, T + 1), dtype=torch.long, device=images.device)
-        for b in range(B):
-            base = b * beam
-            for k in range(beam):
-                new_seq[b, k, :T] = seq[base + parent[b, k]]
-                new_seq[b, k, T] = token[b, k]
-        seq = new_seq.view(B * beam, T + 1)
-        scores = topk_s.view(B * beam)
-        alive = (seq[:, -1] != eos)
-
-        if not alive.any() or seq.shape[1] >= max_len:
-            break
-
-    # pick the best finished (or best overall) hypothesis per image
-    out: list[list[int]] = []
-    seqv = seq.view(B, beam, -1).cpu()
-    scv = scores.view(B, beam).cpu()
-    for b in range(B):
-        best_k, best_s = 0, -1e18
-        for k in range(beam):
-            s = seqv[b, k].tolist()
-            has_eos = eos in s
-            # prefer hypotheses that terminate; penalise unfinished ones
-            sc = float(scv[b, k]) if has_eos else float(scv[b, k]) - 5.0
-            if sc > best_s:
-                best_s, best_k = sc, k
-        s = seqv[b, best_k].tolist()
-        if eos in s:
-            s = s[: s.index(eos) + 1]
-        out.append(s)
-    return out
-
-
 def _same_glyph(pred: str, gold: str, gold_set: set[str]) -> bool:
     """True if *pred* describes the same glyph as *gold*, however it is written.
 
@@ -315,16 +255,39 @@ def _same_glyph(pred: str, gold: str, gold_set: set[str]) -> bool:
 
 
 @torch.no_grad()
-def eval_extj(
-    model, loader, tokenizer, device, beam: int, max_len: int, limit: int = 0
+def eval_split(
+    model,
+    loader,
+    tokenizer,
+    device,
+    beam: int,
+    max_len: int,
+    limit: int = 0,
+    len_alpha: float = 0.0,
 ) -> tuple[float, float, int]:
-    """Return (strict char accuracy, equivalence char accuracy, n)."""
+    """Return (strict char accuracy, equivalence char accuracy, n).
+
+    Sequence cross entropy is *not* reported: training targets the shortest
+    equivalent IDS while the stored label is the canonical long form, so a CE
+    number would compare two different strings and means nothing.
+    """
     model.eval()
     strict = equiv = total = 0
+    gram = IdsGrammar(tokenizer._id_to_token, tokenizer.eos_id)
     for batch in loader:
         images = batch["image"].to(device)
         tokens = batch["tokens"]
-        seqs = beam_decode(model, images, tokenizer.bos_id, tokenizer.eos_id, beam, max_len)
+        seqs = constrained_beam(
+            model,
+            images,
+            tokenizer._id_to_token,
+            tokenizer.bos_id,
+            tokenizer.eos_id,
+            beam=beam,
+            max_len=max_len,
+            len_alpha=len_alpha,
+            grammar=gram,
+        )
         for row, tok_row in zip(seqs, tokens):
             pred = tokenizer.decode(row, strip_special=True)
             gold = tokenizer.decode(tok_row.tolist(), strip_special=True)
@@ -367,6 +330,8 @@ def main() -> None:
     ap.add_argument("--multi-ref-cap", type=int, default=8,
                     help="|T(x)|: how many valid descriptions are kept per glyph")
     ap.add_argument("--resume", default="")
+    ap.add_argument("--len-alpha", type=float, default=0.0,
+                    help="length normalisation exponent when choosing between finished IDS")
     args = ap.parse_args()
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -396,11 +361,17 @@ def main() -> None:
     tok = IDSTokenizer.from_labels(e["ids"] for e in train_rows)
     vocab_path = Path(args.save_dir) / f"{args.run_name}_vocab.txt"
     vocab_path.parent.mkdir(parents=True, exist_ok=True)
-    tok.save_vocab(vocab_path)
-    print(f"vocab {tok.vocab_size} -> {vocab_path}")
+    if args.resume and vocab_path.exists():
+        tok = IDSTokenizer.load_vocab(vocab_path)
+        print(f"vocab {tok.vocab_size} <- {vocab_path} (resume)")
+    else:
+        tok.save_vocab(vocab_path)
+        print(f"vocab {tok.vocab_size} -> {vocab_path}")
 
     train_ds = GlyphDS(train_rows, root / "images", tok, args.image_size, args.max_seq_len, True)
-    val_ds = GlyphDS(val_rows, root / "images", tok, args.image_size, args.max_seq_len, False)
+    va_ds = GlyphDS(
+        val_rows[: args.eval_samples], root / "images", tok, args.image_size, args.max_seq_len, False
+    )
     ho_ds = GlyphDS(hold_rows[: args.eval_samples], root / "images", tok, args.image_size, args.max_seq_len, False)
 
     if args.multi_ref > 1:
@@ -427,7 +398,7 @@ def main() -> None:
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True,
                               num_workers=args.workers, drop_last=True, pin_memory=True,
                               persistent_workers=args.workers > 0)
-    val_loader = DataLoader(val_ds, batch_size=args.batch_size * 4, shuffle=False, num_workers=2)
+    va_loader = DataLoader(va_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
     ho_loader = DataLoader(ho_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
 
     model = IDSOCRModel(
@@ -456,7 +427,25 @@ def main() -> None:
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_at)
     step = 0
-    for epoch in range(1, args.epochs + 1):
+    start_epoch = 1
+    best_equiv = 0.0
+    if args.resume:
+        ck = torch.load(args.resume, map_location=device, weights_only=False)
+        model.load_state_dict(ck["model_state_dict"])
+        if "optimizer" in ck:
+            opt.load_state_dict(ck["optimizer"])
+        if "scheduler" in ck:
+            sched.load_state_dict(ck["scheduler"])
+        step = int(ck.get("step", 0))
+        start_epoch = int(ck.get("epoch", 0)) + 1
+        best_equiv = float(ck.get("best_equiv", ck.get("extj_acc", 0.0)))
+        print(
+            f"resumed {args.resume}: epoch {start_epoch - 1} done, step {step}, "
+            f"best extj {best_equiv:.4f}",
+            flush=True,
+        )
+
+    for epoch in range(start_epoch, args.epochs + 1):
         model.train()
         t0 = time.time()
         run = 0.0
@@ -487,24 +476,19 @@ def main() -> None:
 
         if epoch % args.eval_every == 0 or epoch == args.epochs:
             model.eval()
-            vl = 0.0
-            vn = 0
-            with torch.no_grad():
-                for batch in val_loader:
-                    images = batch["image"].to(device)
-                    tokens = batch["tokens"].to(device)
-                    inp, tgt = tokens[:, :-1], tokens[:, 1:]
-                    logits = model(images, inp)
-                    vl += F.cross_entropy(
-                        logits.reshape(-1, logits.size(-1)), tgt.reshape(-1), ignore_index=tok.pad_id
-                    ).item()
-                    vn += 1
-            strict, acc, n = eval_extj(model, ho_loader, tok, device, args.beam, args.max_seq_len)
+            v_strict, v_acc, v_n = eval_split(
+                model, va_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
+            )
+            strict, acc, n = eval_split(
+                model, ho_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
+            )
             print(
-                f"  val loss {vl/max(1,vn):.4f} | EXT J char acc (beam {args.beam}) "
-                f"{acc:.4f} [strict {strict:.4f}] on {n}",
+                f"  in-domain char acc {v_acc:.4f} [strict {v_strict:.4f}] on {v_n}"
+                f" | EXT J char acc {acc:.4f} [strict {strict:.4f}] on {n}",
                 flush=True,
             )
+            if acc > best_equiv:
+                best_equiv = acc
             torch.save(
                 {
                     "model_state_dict": model.state_dict(),
@@ -512,9 +496,27 @@ def main() -> None:
                     "args": vars(args),
                     "extj_acc": acc,
                     "epoch": epoch,
+                    "step": step,
+                    "best_equiv": best_equiv,
+                    "optimizer": opt.state_dict(),
+                    "scheduler": sched.state_dict(),
                 },
                 Path(args.save_dir) / f"{args.run_name}_last.pt",
             )
+            if best_equiv == acc and acc > 0:
+                torch.save(
+                    {
+                        "model_state_dict": model.state_dict(),
+                        "vocab_size": tok.vocab_size,
+                        "args": vars(args),
+                        "extj_acc": acc,
+                        "epoch": epoch,
+                        "step": step,
+                        "best_equiv": best_equiv,
+                    },
+                    Path(args.save_dir) / f"{args.run_name}_best.pt",
+                )
+                print(f"  new best Ext J equiv {acc:.4f} -> {args.run_name}_best.pt", flush=True)
 
     print("done")
 

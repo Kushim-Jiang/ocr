@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from idsparser.parser import _tree_similarity, parse_node
 from model.model import IDSOCRModel
 from model.tokenizer import IDSTokenizer
+from tools.grammar_decode import IdsGrammar, constrained_beam
 from tools.target_set import target_set
 
 EXTJ = (0x323B0, 0x3347F)
@@ -141,6 +142,11 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--show-errors", type=int, default=8)
+    ap.add_argument("--grammar", action="store_true", default=True,
+                    help="restrict decoding to well-formed IDS (default on)")
+    ap.add_argument("--no-grammar", dest="grammar", action="store_false")
+    ap.add_argument("--len-alpha", type=float, default=0.0,
+                    help="length normalisation exponent for beam scoring")
     args = ap.parse_args()
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -189,9 +195,18 @@ def main() -> None:
         strict = equiv = total = 0
         errs: list[tuple[str, str, str]] = []
         t0 = time.time()
+        gram = IdsGrammar(tok._id_to_token, tok.eos_id) if args.grammar else None
+        id2tok = tok._id_to_token
         for images, golds in loader:
             images = images.to(device)
-            seqs = beam_decode(model, images, tok.bos_id, tok.eos_id, args.beam, ca.get("max_seq_len", 96))
+            if gram is not None:
+                seqs = constrained_beam(
+                    model, images, id2tok, tok.bos_id, tok.eos_id,
+                    beam=args.beam, max_len=ca.get("max_seq_len", 96),
+                    len_alpha=args.len_alpha, grammar=gram,
+                )
+            else:
+                seqs = beam_decode(model, images, tok.bos_id, tok.eos_id, args.beam, ca.get("max_seq_len", 96))
             for row, gold in zip(seqs, golds):
                 pred = tok.decode(row, strip_special=True)
                 total += 1
