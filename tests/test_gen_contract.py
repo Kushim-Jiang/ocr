@@ -462,3 +462,28 @@ def test_canonical_labels_are_idempotent_and_equivalent():
         c = canonical_form(s)
         assert canonical_form(c) == c
         assert same_glyph(c, s)
+
+
+# --- 8. image-blindness is detectable ---------------------------------------
+def test_collapsed_encoder_is_detectable_from_output_spread():
+    """A constant encoder means the model cannot be using the image.
+
+    This is the failure that hides behind a falling loss: the decoder learns the
+    label marginal, cross entropy improves, and accuracy stays at zero forever.
+    It was observed in practice (a 128-sample run at lr 1e-3 collapsed the Swin
+    output to a constant) and is invisible from the loss curve alone, so the
+    spread is reported and warned on at every evaluation.
+    """
+    torch.manual_seed(0)
+    model = _tiny_model()
+    model.eval()
+    imgs = torch.randn(4, 1, 32, 32)
+    with torch.no_grad():
+        alive = float(model.encoder(imgs).mean(dim=1).std(dim=0).mean())
+    assert alive > 1e-5, "a freshly initialised encoder must vary with the image"
+
+    with torch.no_grad():
+        for p in model.encoder.parameters():
+            p.zero_()
+        dead = float(model.encoder(imgs).mean(dim=1).std(dim=0).mean())
+    assert dead < 1e-6, dead

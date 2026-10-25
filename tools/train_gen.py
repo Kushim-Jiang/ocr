@@ -514,10 +514,19 @@ def eval_split(
     strict = equiv = total = topk = 0
     gram = IdsGrammar(tokenizer._id_to_token, tokenizer.eos_id)
     i = 0
+    enc_spread = 0.0
+    enc_batches = 0
     for batch in loader:
         images = batch["image"].to(device)
         tokens = batch["tokens"]
         memory = model.encoder(images)
+        # If the encoder output stops varying across the batch, the decoder can
+        # only learn the label marginal: the loss keeps falling while accuracy
+        # stays at zero.  Worth reporting every time, because that failure looks
+        # exactly like ordinary underfitting from the loss curve alone.
+        if memory.shape[0] > 1:
+            enc_spread += float(memory.mean(dim=1).std(dim=0).mean())
+            enc_batches += 1
         seqs = constrained_beam(
             model,
             images,
@@ -559,6 +568,7 @@ def eval_split(
         "equiv": equiv / n,
         "topk": topk / n,
         "beam": beam,
+        "enc_spread": enc_spread / max(1, enc_batches),
     }
 
 
@@ -967,6 +977,15 @@ def main() -> None:
                 f"fit {t['topk']:.4f} | in-domain {v['topk']:.4f} | EXT J {h['topk']:.4f}",
                 flush=True,
             )
+            if t["enc_spread"] < 1e-4:
+                print(
+                    "  WARNING: encoder output is constant across images "
+                    f"(spread {t['enc_spread']:.2e}). The model is image-blind; "
+                    "the loss can keep falling while accuracy stays at zero.",
+                    flush=True,
+                )
+            else:
+                print(f"  encoder spread (higher = more image-dependent): {t['enc_spread']:.4f}", flush=True)
             acc = h["equiv"]
             if acc > best_equiv:
                 best_equiv = acc
