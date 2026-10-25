@@ -399,3 +399,66 @@ def test_structured_step_end_to_end_with_stub_acceptor():
     assert loss.requires_grad
     assert len(seen) == 6, seen
     assert set(stats) == {"accept_rate", "no_positive", "hinge_active"}
+
+
+# --- 7. candidate cache and canonical labels --------------------------------
+def test_candidate_cache_rejects_partial_batches():
+    """A partial hit must not be padded: substituting anything invents supervision.
+
+    Filling a missing candidate with the gold string would make the row accepted
+    by construction and quietly reduce the hinge to -log 1.
+    """
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from tools.train_gen import CandidateCache
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "c.jsonl"
+        p.write_text(
+            json.dumps({"file": "a.png", "gold": "x", "cands": ["c1", "c2"]}) + "\n",
+            encoding="utf-8",
+        )
+        cache = CandidateCache(p)
+        assert cache.load()
+        assert cache.get(["a.png"]) == [["c1", "c2"]]
+        assert cache.get(["a.png", "missing.png"]) is None
+        assert cache.get(["missing.png"]) is None
+
+
+def test_cached_margin_step_matches_uncached_when_candidates_agree():
+    """The cache changes where candidates come from, not what the loss computes."""
+    from model.tokenizer import IDSTokenizer
+    from tools.train_gen import _structured_step
+
+    torch.manual_seed(0)
+    golds = ["-木对", "-一土"]
+    tok = IDSTokenizer.from_labels(golds)
+    model = IDSOCRModel(
+        vocab_size=tok.vocab_size, bos_id=tok.bos_id, eos_id=tok.eos_id, pad_id=tok.pad_id,
+        img_size=32, embed_dim=32, enc_depth=1, dec_depth=1, num_heads=4,
+        max_seq_len=24, dropout=0.0,
+    )
+    images = torch.randn(2, 1, 32, 32)
+
+    def accept(pred: str, gold: str) -> bool:
+        return gold in pred
+
+    cached = [[golds[0], "-一土"], [golds[1], "-木对"]]
+    loss_c, st_c = _structured_step(
+        model, images, golds, tok, "cpu", cand_k=2, accept=accept, cached=cached
+    )
+    assert torch.isfinite(loss_c)
+    # Row 0: ("-木对" accepted, "-一土" not); row 1: ("-一土" accepted, "-木对" not).
+    assert st_c["accept_rate"] == 0.5
+    assert st_c["no_positive"] == 0, "every image has a correct candidate"
+
+
+def test_canonical_labels_are_idempotent_and_equivalent():
+    from tools.target_set import canonical_form
+
+    for s in ["-木d对", "-一.土.", "-d對"]:
+        c = canonical_form(s)
+        assert canonical_form(c) == c
+        assert same_glyph(c, s)

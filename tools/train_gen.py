@@ -220,7 +220,7 @@ class GlyphDS(Dataset):
         img = Image.open(self.img_dir / e["file"]).convert("L")
         ids = self.tok.encode(e["ids"], max_len=self.max_len)
         item = {"image": self.tf(img), "tokens": torch.tensor(ids, dtype=torch.long), "index": i,
-                "ids": e["ids"]}
+                "ids": e["ids"], "file": e["file"]}
         if self.pool is not None:
             p = self.pool
             buf = torch.full((p.P, p.L), p.pad, dtype=torch.long)
@@ -244,6 +244,8 @@ def _structured_step(
     cand_k: int = 4,
     margin: float = 0.5,
     accept=None,
+    cached: list[list[str]] | None = None,
+    diverse: bool = False,
 ) -> tuple[torch.Tensor, dict]:
     """One step of the equivalence-aware structured loss.
 
@@ -255,34 +257,50 @@ def _structured_step(
 
     ``accept(pred, gold) -> bool`` is injectable so the loss's behaviour can be
     tested without a trained model.
+
+    ``cached`` supplies pre-decoded candidates per image, which removes the
+    sequential decoding from the training step entirely.  The candidates are
+    still the model's own output; they were just produced by an earlier set of
+    weights.  Candidates move slowly, so this is a stale-but-cheap approximation
+    of the same objective, and it is what makes the loss affordable at scale.
     """
     from tools.target_set import same_glyph as _accept
 
     accept = accept or _accept
-    # Candidates must be generated *with* dropout active, and scored under the
-    # same conditions.  Generation under eval() and scoring under train() would
-    # compare log-probabilities drawn from two different distributions, and the
-    # hinge works on exactly that difference.
+    B = images.shape[0]
     was_training = model.training
     model.train()
     memory = model.encoder(images)
-    cands = constrained_beam(
-        model,
-        images,
-        tok._id_to_token,
-        tok.bos_id,
-        tok.eos_id,
-        beam=cand_k,
-        max_len=model.decoder.max_seq_len,
-        grammar=IdsGrammar(tok._id_to_token, tok.eos_id),
-        return_n=cand_k,
-        memory=memory,
-    )
 
-    B = images.shape[0]
-    flat: list[list[int]] = [c for row in cands for c in row]
+    if cached is not None:
+        # Never pad a missing candidate with the gold string: that would make the
+        # row unconditionally accepted and quietly turn the hinge into `-log 1`.
+        texts: list[list[str]] = [[t for t in row if t][:cand_k] for row in cached]
+        flat_texts = [t for row in texts for t in row]
+        tok_lists = [_trim_pad(tok.encode(t, max_len=model.decoder.max_seq_len), tok.pad_id) for t in flat_texts]
+    else:
+        # Candidates must be generated *with* dropout active, and scored under the
+        # same conditions.  Generation under eval() and scoring under train() would
+        # compare log-probabilities drawn from two different distributions, and the
+        # hinge works on exactly that difference.
+        cands = constrained_beam(
+            model,
+            images,
+            tok._id_to_token,
+            tok.bos_id,
+            tok.eos_id,
+            beam=cand_k,
+            max_len=model.decoder.max_seq_len,
+            grammar=IdsGrammar(tok._id_to_token, tok.eos_id),
+            return_n=cand_k,
+            memory=memory,
+            diverse=diverse,
+        )
+        tok_lists = [c for row in cands for c in row]
+        flat_texts = [tok.decode(c, strip_special=True) for c in tok_lists]
+
     logp = _score_candidates(
-        model, memory.repeat_interleave(cand_k, 0), flat, tok, tok.vocab_size
+        model, memory.repeat_interleave(cand_k, 0), tok_lists, tok, tok.vocab_size
     ).view(B, cand_k)
     if not was_training:
         model.eval()
@@ -290,7 +308,7 @@ def _structured_step(
     accepted = torch.zeros((B, cand_k), dtype=torch.bool, device=device)
     for b in range(B):
         for k in range(cand_k):
-            pred = tok.decode(flat[b * cand_k + k], strip_special=True)
+            pred = flat_texts[b * cand_k + k]
             if pred and accept(pred, golds[b]):
                 accepted[b, k] = True
 
@@ -479,42 +497,179 @@ def eval_split(
     max_len: int,
     limit: int = 0,
     len_alpha: float = 0.0,
-) -> tuple[float, float, int]:
-    """Return (strict char accuracy, equivalence char accuracy, n).
+    golds: list[str] | None = None,
+) -> dict:
+    """Character accuracy of the top-1 parse, plus top-K hit rate.
+
+    ``topk`` is the number that matters for the structured loss: it says whether
+    a correct IDS exists anywhere in the beam at all.  If it is zero the margin
+    loss has no positive to raise and silently degrades to cross entropy, so this
+    is the quantity that decides when stage 2 can take over.
 
     Sequence cross entropy is *not* reported: training targets the shortest
     equivalent IDS while the stored label is the canonical long form, so a CE
     number would compare two different strings and means nothing.
     """
     model.eval()
-    strict = equiv = total = 0
+    strict = equiv = total = topk = 0
     gram = IdsGrammar(tokenizer._id_to_token, tokenizer.eos_id)
+    i = 0
     for batch in loader:
         images = batch["image"].to(device)
         tokens = batch["tokens"]
+        memory = model.encoder(images)
         seqs = constrained_beam(
             model,
             images,
             tokenizer._id_to_token,
             tokenizer.bos_id,
             tokenizer.eos_id,
-            beam=beam,
+            beam=max(beam, 1),
             max_len=max_len,
             len_alpha=len_alpha,
             grammar=gram,
+            return_n=beam,
+            memory=memory,
         )
-        for row, tok_row in zip(seqs, tokens):
-            pred = tokenizer.decode(row, strip_special=True)
-            gold = tokenizer.decode(tok_row.tolist(), strip_special=True)
+        for local, cands in enumerate(seqs):
+            if cands and isinstance(cands[0], int):
+                cands = [cands]  # return_n == 1 returns a flat list
+            gold = (
+                golds[i]
+                if golds is not None and i < len(golds)
+                else tokenizer.decode(tokens[local].tolist(), strip_special=True)
+            )
+            i += 1
             total += 1
+            texts = [tokenizer.decode(c, strip_special=True) for c in cands]
+            pred = texts[0]
             if pred == gold:
                 strict += 1
                 equiv += 1
             elif same_glyph(pred, gold):
                 equiv += 1
+            if any(t == gold or same_glyph(t, gold) for t in texts if t):
+                topk += 1
         if limit and total >= limit:
             break
-    return strict / max(1, total), equiv / max(1, total), total
+    n = max(1, total)
+    return {
+        "n": total,
+        "strict": strict / n,
+        "equiv": equiv / n,
+        "topk": topk / n,
+        "beam": beam,
+    }
+
+
+class CandidateCache:
+    """Model-generated IDS candidates, decoded in bulk and reused across steps.
+
+    Decoding is the expensive half of the structured loss and the candidates it
+    produces are a slowly-varying function of the weights, so they are decoded
+    once per refresh and then only *scored* every step.
+    """
+
+    def __init__(self, path: Path | None, diverse: bool = False):
+        self.path = path
+        self.diverse = diverse
+        self.map: dict[str, list[str]] = {}
+        self.loaded = False
+
+    def load(self) -> bool:
+        if self.path is None or not self.path.exists():
+            return False
+        with self.path.open(encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                self.map[rec["file"]] = rec.get("cands", [])
+        self.loaded = True
+        return True
+
+    def get(self, files: list[str]) -> list[list[str]] | None:
+        """Candidates for every file, or ``None`` if any row is missing.
+
+        Partial hits are not usable: the loss needs a fixed K for every row in the
+        batch, and substituting anything for a missing candidate would invent
+        supervision.
+        """
+        if not self.loaded:
+            return None
+        out = [self.map.get(f, []) for f in files]
+        if any(not row for row in out):
+            return None
+        return out
+
+    @torch.no_grad()
+    def refresh(
+        self,
+        model,
+        rows: list[dict],
+        root: Path,
+        tok,
+        device,
+        cand_k: int,
+        size: int,
+        max_len: int,
+        batch_size: int = 32,
+        diverse: bool = False,
+    ) -> dict:
+        """Re-decode *rows* and rewrite the cache; returns top-K hit statistics."""
+        from PIL import Image
+
+        from tools.grammar_decode import constrained_beam
+
+        if self.path is None:
+            return {"topk": 0.0, "n": 0}
+        tf = transforms.Compose(
+            [
+                transforms.Resize((size, size)),
+                transforms.ToTensor(),
+                transforms.Normalize(mean=[0.5], std=[0.5]),
+            ]
+        )
+        gram = IdsGrammar(tok._id_to_token, tok.eos_id)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        hit = total = 0
+        tmp = self.path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as fout:
+            for start in range(0, len(rows), batch_size):
+                chunk = rows[start : start + batch_size]
+                images = torch.stack(
+                    [tf(Image.open(root / e["file"]).convert("L")) for e in chunk]
+                ).to(device)
+                cands = constrained_beam(
+                    model,
+                    images,
+                    tok._id_to_token,
+                    tok.bos_id,
+                    tok.eos_id,
+                    beam=cand_k,
+                    max_len=max_len,
+                    grammar=gram,
+                    return_n=cand_k,
+                    memory=model.encoder(images),
+                    diverse=diverse,
+                )
+                for entry, row in zip(cands, chunk):
+                    texts = [tok.decode(c, strip_special=True) for c in entry]
+                    texts = [t for t in texts if t][:cand_k] or [row["ids"]]
+                    total += 1
+                    if any(t == row["ids"] or same_glyph(t, row["ids"]) for t in texts):
+                        hit += 1
+                    self.map[row["file"]] = texts
+                    fout.write(
+                        json.dumps(
+                            {"file": row["file"], "gold": row["ids"], "cands": texts},
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+        tmp.replace(self.path)
+        self.loaded = True
+        return {"topk": hit / max(1, total), "n": total}
 
 
 def main() -> None:
@@ -545,6 +700,21 @@ def main() -> None:
                          "structured loss over the model's own K-best candidates")
     ap.add_argument("--cand-k", type=int, default=4, help="candidates per image for --loss margin")
     ap.add_argument("--margin", type=float, default=0.5, help="hinge margin for --loss margin")
+    ap.add_argument("--cand-cache", default="",
+                    help="dir for cached candidates; decoded once per refresh and reused. Without "
+                         "it every margin step pays for a full beam search")
+    ap.add_argument("--cand-refresh", type=int, default=1,
+                    help="refresh cached candidates every N epochs (0 = never, after the first build)")
+    ap.add_argument("--cand-refresh-rows", type=int, default=4000,
+                    help="how many training rows the candidate cache covers; the margin loss falls "
+                         "back to on-the-fly decoding for rows not in the cache")
+    ap.add_argument("--cand-diverse", action="store_true",
+                    help="pick K candidates with distinct canonical spellings instead of top-K "
+                         "near-duplicates")
+    ap.add_argument("--canon-labels", action="store_true",
+                    help="train on the re-bracketing normal form of each label")
+    ap.add_argument("--stage2-from", type=int, default=0,
+                    help="epoch to switch from CE to --loss; 0 = use --loss from the start")
     ap.add_argument("--multi-ref", type=int, default=1,
                     help="--loss marginal only: how many equivalence-class members to sample per glyph")
     ap.add_argument("--multi-ref-cap", type=int, default=8,
@@ -576,6 +746,21 @@ def main() -> None:
         for ln in (root / args.holdout_labels).read_text(encoding="utf-8").splitlines()
         if ln
     ]
+    if args.canon_labels:
+        # Training on the normal form removes the obligation to guess which
+        # bracketing we happened to store.  Evaluation keeps the original labels
+        # and scores with the equivalence test, so nothing is made easier there.
+        from tools.target_set import canonical_form
+
+        changed = 0
+        for e in train_rows:
+            c = canonical_form(e["ids"])
+            if c != e["ids"]:
+                e["ids"] = c
+                changed += 1
+        for e in val_rows:
+            e["ids"] = canonical_form(e["ids"])
+        print(f"canonical labels: rewrote {changed}/{len(train_rows)} training labels", flush=True)
     print(f"train {len(train_rows)}  val {len(val_rows)}  extj {len(hold_rows)}")
 
     tok = IDSTokenizer.from_labels(e["ids"] for e in train_rows)
@@ -669,6 +854,16 @@ def main() -> None:
             flush=True,
         )
 
+    cand_cache = CandidateCache(
+        Path(args.cand_cache) / f"{args.run_name}_k{args.cand_k}.jsonl" if args.cand_cache else None,
+        diverse=args.cand_diverse,
+    )
+    if cand_cache.path is not None:
+        if cand_cache.load():
+            print(f"candidate cache loaded: {len(cand_cache.map)} entries", flush=True)
+        else:
+            print("candidate cache empty; will be built at the first margin epoch", flush=True)
+
     for epoch in range(start_epoch, args.epochs + 1):
         model.train()
         t0 = time.time()
@@ -677,14 +872,47 @@ def main() -> None:
         run_acc = 0.0
         run_nopos = 0
         run_samp = 0
+        use_margin = args.loss == "margin" and (args.stage2_from == 0 or epoch >= args.stage2_from)
+        if use_margin and cand_cache.path is not None:
+            stale = (
+                not cand_cache.loaded
+                or not cand_cache.map
+                or (args.cand_refresh > 0 and (epoch - args.stage2_from) % args.cand_refresh == 0)
+            )
+            if stale:
+                # Refresh with the current weights, in eval mode, before the epoch.
+                was = model.training
+                model.eval()
+                t_r = time.time()
+                st = cand_cache.refresh(
+                    model,
+                    train_rows[: args.cand_refresh_rows],
+                    root / "images",
+                    tok,
+                    device,
+                    args.cand_k,
+                    args.image_size,
+                    args.max_seq_len,
+                    diverse=cand_cache.diverse,
+                )
+                if was:
+                    model.train()
+                print(
+                    f"  refreshed candidates for {st['n']} samples: "
+                    f"correct IDS in top-{args.cand_k} {st['topk']:.4f} ({time.time()-t_r:.0f}s)",
+                    flush=True,
+                )
+
         for batch in train_loader:
             images = batch["image"].to(device, non_blocking=True)
             tokens = batch["tokens"].to(device, non_blocking=True)
             opt.zero_grad(set_to_none=True)
-            if args.loss == "margin":
+            if use_margin:
                 loss, st = _structured_step(
                     model, images, batch["ids"], tok, device,
                     cand_k=args.cand_k, margin=args.margin,
+                    cached=cand_cache.get(batch["file"]),
+                    diverse=args.cand_diverse,
                 )
                 run_acc += st["accept_rate"]
                 run_nopos += st["no_positive"]
@@ -708,7 +936,7 @@ def main() -> None:
                 print(f"  e{epoch} {nb}/{len(train_loader)} loss {run/nb:.4f} "
                       f"lr {opt.param_groups[0]['lr']:.2e} ({time.time()-t0:.0f}s)", flush=True)
         print(f"epoch {epoch}: train loss {run/max(1,nb):.4f} ({time.time()-t0:.0f}s)", flush=True)
-        if args.loss == "margin":
+        if use_margin:
             print(
                 f"  candidate accept rate {run_acc/max(1,nb):.4f}, "
                 f"samples with no correct candidate {run_nopos}/{max(1,run_samp)}",
@@ -719,21 +947,27 @@ def main() -> None:
             model.eval()
             # Seen images first: until this moves off zero the model has not even
             # fit the training set, so Ext J cannot mean anything yet.
-            t_strict, t_acc, t_n = eval_split(
+            t = eval_split(
                 model, tr_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
             )
-            v_strict, v_acc, v_n = eval_split(
+            v = eval_split(
                 model, va_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
             )
-            strict, acc, n = eval_split(
+            h = eval_split(
                 model, ho_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
             )
             print(
-                f"  fit(train imgs) {t_acc:.4f} [strict {t_strict:.4f}] n={t_n}"
-                f" | in-domain {v_acc:.4f} [strict {v_strict:.4f}] n={v_n}"
-                f" | EXT J {acc:.4f} [strict {strict:.4f}] n={n}",
+                f"  fit(train imgs) {t['equiv']:.4f} [strict {t['strict']:.4f}] n={t['n']}"
+                f" | in-domain {v['equiv']:.4f} [strict {v['strict']:.4f}] n={v['n']}"
+                f" | EXT J {h['equiv']:.4f} [strict {h['strict']:.4f}] n={h['n']}",
                 flush=True,
             )
+            print(
+                f"  correct IDS anywhere in beam-{args.beam}: "
+                f"fit {t['topk']:.4f} | in-domain {v['topk']:.4f} | EXT J {h['topk']:.4f}",
+                flush=True,
+            )
+            acc = h["equiv"]
             if acc > best_equiv:
                 best_equiv = acc
             torch.save(

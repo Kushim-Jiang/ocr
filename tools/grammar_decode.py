@@ -171,6 +171,7 @@ def constrained_beam(
     grammar: IdsGrammar | None = None,
     return_n: int = 1,
     memory: torch.Tensor | None = None,
+    diverse: bool = False,
 ):
     """Beam search over well-formed IDS only; returns sequences ending in EOS.
 
@@ -178,6 +179,13 @@ def constrained_beam(
     ``return_n = K`` gives ``list[list[list[int]]]``, the K best *completed*
     parses per image -- which is what the structured loss needs, because the
     correct spelling is frequently present in the beam but not ranked first.
+
+    ``diverse`` breaks ties by *spelling*: the K returned parses are chosen to
+    have distinct canonical forms.  Plain top-K is nearly useless for a
+    multi-hypothesis loss, because beam neighbours usually differ only in their
+    last token and can still collapse to the same string.  Since the metric
+    accepts any equivalent spelling, the K slots should cover different
+    spellings rather than near-duplicates of the best one.
     """
     device = images.device
     B = images.shape[0]
@@ -290,12 +298,48 @@ def constrained_beam(
             fallback = [bos_id, eos_id] if best_h is None else seq[best_h].tolist() + [eos_id]
             cands.append(fallback)
         if return_n > 1:
-            while len(cands) < return_n:
-                cands.append(cands[0])
-            out_n.append(cands[:return_n])
+            picked = _pick_diverse(cands, return_n, id_to_token) if diverse else cands[:return_n]
+            while len(picked) < return_n:
+                picked.append(picked[0] if picked else cands[0])
+            out_n.append(picked[:return_n])
         else:
             out.append(cands[0])
     return out_n if return_n > 1 else out
+
+
+def _pick_diverse(cands: list[list[int]], n: int, id_to_token: dict[int, str]) -> list[list[int]]:
+    """Take the best *n* candidates that spell the glyph differently.
+
+    Candidates already arrive sorted by score.  A candidate is skipped when its
+    decoded tree is already represented, so the kept set spans different
+    bracketings and granularities instead of one spelling repeated with
+    inconsequential token differences.
+    """
+    from tools.target_set import canonical_form
+
+    seen: set[str] = set()
+    out: list[list[int]] = []
+    fallback: list[list[int]] = []
+    for c in cands:
+        text = "".join(id_to_token.get(t, "") for t in c)
+        text = text.replace("<BOS>", "").replace("<EOS>", "").replace("<PAD>", "")
+        fallback.append(c)
+        try:
+            key = canonical_form(text)
+        except Exception:  # noqa: BLE001
+            key = text
+        if not text or key in seen:
+            continue
+        seen.add(key)
+        out.append(c)
+        if len(out) >= n:
+            return out
+    for c in fallback:
+        if len(out) >= n:
+            break
+        if c not in out:
+            out.append(c)
+    return out
 
 
 __all__ = ["IdsGrammar", "constrained_beam", "IDC_ARITY"]

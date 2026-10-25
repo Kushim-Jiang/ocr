@@ -182,7 +182,7 @@ def main() -> None:
             shuffle=False,
             num_workers=args.workers,
         )
-        strict = equiv = total = 0
+        strict = equiv = total = topk = 0
         errs: list[tuple[str, str, str]] = []
         t0 = time.time()
         gram = IdsGrammar(tok._id_to_token, tok.eos_id) if args.grammar else None
@@ -194,23 +194,30 @@ def main() -> None:
                     model, images, id2tok, tok.bos_id, tok.eos_id,
                     beam=args.beam, max_len=ca.get("max_seq_len", 96),
                     len_alpha=args.len_alpha, grammar=gram,
+                    return_n=args.beam, memory=model.encoder(images),
                 )
             else:
                 seqs = beam_decode(model, images, tok.bos_id, tok.eos_id, args.beam, ca.get("max_seq_len", 96))
-            for row, gold in zip(seqs, golds):
-                pred = tok.decode(row, strip_special=True)
+            for entry, gold in zip(seqs, golds):
+                if entry and isinstance(entry[0], int):
+                    entry = [entry]
+                texts = [tok.decode(c, strip_special=True) for c in entry]
+                pred = texts[0]
                 total += 1
                 if pred == gold:
                     strict += 1
                     equiv += 1
-                    continue
-                if same_glyph(pred, gold):
+                elif same_glyph(pred, gold):
                     equiv += 1
-                elif len(errs) < args.show_errors:
-                    errs.append((gold, pred, ""))
+                else:
+                    if len(errs) < args.show_errors:
+                        errs.append((gold, pred, ""))
+                if any(t == gold or same_glyph(t, gold) for t in texts if t):
+                    topk += 1
         print(
             f"{name:6s} n={total:4d} strict={strict/max(1,total):.4f} "
-            f"equiv={equiv/max(1,total):.4f} ({time.time()-t0:.0f}s)",
+            f"equiv={equiv/max(1,total):.4f} top{args.beam}={topk/max(1,total):.4f} "
+            f"({time.time()-t0:.0f}s)",
             flush=True,
         )
         for gold, pred, _ in errs:
