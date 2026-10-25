@@ -127,8 +127,15 @@ def constrained_beam(
     max_len: int = 96,
     len_alpha: float = 0.0,
     grammar: IdsGrammar | None = None,
-) -> list[list[int]]:
-    """Beam search over well-formed IDS only; returns sequences ending in EOS."""
+    return_n: int = 1,
+):
+    """Beam search over well-formed IDS only; returns sequences ending in EOS.
+
+    ``return_n = 1`` gives ``list[list[int]]``, the best parse per image.
+    ``return_n = K`` gives ``list[list[list[int]]]``, the K best *completed*
+    parses per image -- which is what the structured loss needs, because the
+    correct spelling is frequently present in the beam but not ranked first.
+    """
     device = images.device
     B = images.shape[0]
     gram = grammar or IdsGrammar(id_to_token, eos_id)
@@ -141,7 +148,7 @@ def constrained_beam(
     depths = [0] * (B * beam)
     alive = torch.zeros(B * beam, dtype=torch.bool, device=device)
     alive[::beam] = True
-    best_done: list[tuple[float, list[int]] | None] = [None] * B
+    best_done: list[list[tuple[float, list[int]]]] = [[] for _ in range(B)]
 
     for _ in range(max_len - 1):
         if not alive.any():
@@ -162,8 +169,7 @@ def constrained_beam(
                 sc = float(scores[h] + logp[h, eos_id])
                 b = h // beam
                 norm = sc / max(1.0, (T + 1) ** len_alpha)
-                if best_done[b] is None or norm > best_done[b][0]:
-                    best_done[b] = (norm, seq[h].tolist() + [eos_id])
+                best_done[b].append((norm, seq[h].tolist() + [eos_id]))
                 alive[h] = False
                 scores[h] = float("-inf")
 
@@ -216,21 +222,31 @@ def constrained_beam(
         depths = new_depths
 
     out: list[list[int]] = []
+    out_n: list[list[list[int]]] = []
     for b in range(B):
-        if best_done[b] is not None:
-            s = best_done[b][1]
-            out.append(s[: s.index(eos_id) + 1])
-            continue
-        best_h, best_sc = None, -1e18
-        for k in range(beam):
-            h = b * beam + k
-            if not alive[h] or not torch.isfinite(scores[h]):
-                continue
-            sc = float(scores[h]) / max(1.0, seq.shape[1] ** len_alpha)
-            if sc > best_sc:
-                best_sc, best_h = sc, h
-        out.append([bos_id, eos_id] if best_h is None else seq[best_h].tolist() + [eos_id])
-    return out
+        cands: list[list[int]] = []
+        if best_done[b]:
+            best_done[b].sort(key=lambda x: -x[0])
+            for _, s in best_done[b]:
+                cands.append(s[: s.index(eos_id) + 1])
+        else:
+            best_h, best_sc = None, -1e18
+            for k in range(beam):
+                h = b * beam + k
+                if not alive[h] or not torch.isfinite(scores[h]):
+                    continue
+                sc = float(scores[h]) / max(1.0, seq.shape[1] ** len_alpha)
+                if sc > best_sc:
+                    best_sc, best_h = sc, h
+            fallback = [bos_id, eos_id] if best_h is None else seq[best_h].tolist() + [eos_id]
+            cands.append(fallback)
+        if return_n > 1:
+            while len(cands) < return_n:
+                cands.append(cands[0])
+            out_n.append(cands[:return_n])
+        else:
+            out.append(cands[0])
+    return out_n if return_n > 1 else out
 
 
 __all__ = ["IdsGrammar", "constrained_beam", "IDC_ARITY"]

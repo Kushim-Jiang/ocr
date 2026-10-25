@@ -219,7 +219,8 @@ class GlyphDS(Dataset):
         e = self.rows[i]
         img = Image.open(self.img_dir / e["file"]).convert("L")
         ids = self.tok.encode(e["ids"], max_len=self.max_len)
-        item = {"image": self.tf(img), "tokens": torch.tensor(ids, dtype=torch.long), "index": i}
+        item = {"image": self.tf(img), "tokens": torch.tensor(ids, dtype=torch.long), "index": i,
+                "ids": e["ids"]}
         if self.pool is not None:
             p = self.pool
             buf = torch.full((p.P, p.L), p.pad, dtype=torch.long)
@@ -234,6 +235,84 @@ class GlyphDS(Dataset):
         return item
 
 
+def _structured_step(
+    model,
+    images,
+    golds: list[str],
+    tok,
+    device,
+    cand_k: int = 4,
+    margin: float = 0.5,
+    accept=None,
+) -> tuple[torch.Tensor, dict]:
+    """One step of the equivalence-aware structured loss.
+
+    The equivalence relation is used as a *verifier over the model's own output*
+    rather than as a list of pre-enumerated targets.  That distinction is what
+    makes the loss able to reward a correct spelling nobody enumerated, and it is
+    what turns "the right answer is in the beam but ranked second" into a
+    gradient.
+
+    ``accept(pred, gold) -> bool`` is injectable so the loss's behaviour can be
+    tested without a trained model.
+    """
+    from tools.target_set import same_glyph as _accept
+
+    accept = accept or _accept
+    model.eval()
+    cands = constrained_beam(
+        model,
+        images,
+        tok._id_to_token,
+        tok.bos_id,
+        tok.eos_id,
+        beam=cand_k,
+        max_len=model.decoder.max_seq_len,
+        grammar=IdsGrammar(tok._id_to_token, tok.eos_id),
+        return_n=cand_k,
+    )
+    model.train()
+
+    B = images.shape[0]
+    flat: list[list[int]] = [c for row in cands for c in row]
+    logp = _score_candidates(model, images.repeat_interleave(cand_k, 0), flat, tok, device, tok.vocab_size)
+    logp = logp.view(B, cand_k)
+
+    accepted = torch.zeros((B, cand_k), dtype=torch.bool, device=device)
+    for b in range(B):
+        for k in range(cand_k):
+            pred = tok.decode(flat[b * cand_k + k], strip_special=True)
+            if pred and accept(pred, golds[b]):
+                accepted[b, k] = True
+
+    per_sample, has_pos = structural_margin_loss(logp, accepted, margin=margin)
+    loss = per_sample.mean()
+
+    # No candidate was accepted: fall back to plain CE on the canonical label so
+    # the step still carries signal instead of teaching nothing.
+    if not bool(has_pos.all()):
+        ids = torch.tensor(
+            [tok.encode(g, max_len=model.decoder.max_seq_len) for g in golds],
+            dtype=torch.long,
+            device=device,
+        )
+        inp, tgt = ids[:, :-1], ids[:, 1:]
+        ce = F.cross_entropy(
+            model(images, inp).reshape(-1, tok.vocab_size),
+            tgt.reshape(-1),
+            reduction="none",
+            ignore_index=tok.pad_id,
+        ).view(B, -1).sum(dim=1)
+        loss = torch.where(has_pos, per_sample, ce).mean()
+
+    stats = {
+        "accept_rate": float(accepted.float().mean()),
+        "no_positive": int((~has_pos).sum()),
+        "hinge_active": int((per_sample > 0).sum()),
+    }
+    return loss, stats
+
+
 def marginal_loss(logp: torch.Tensor, pool_n: torch.Tensor, k: int) -> torch.Tensor:
     """``-log sum_{t in T(x)} p(t)`` estimated from *k* sampled members.
 
@@ -242,6 +321,75 @@ def marginal_loss(logp: torch.Tensor, pool_n: torch.Tensor, k: int) -> torch.Ten
     """
     log_mean = torch.logsumexp(logp, dim=1) - math.log(k)  # log(mean over samples)
     return -(log_mean + torch.log(pool_n.float()))  # + log|T|
+
+
+def structural_margin_loss(logp: torch.Tensor, accepted: torch.Tensor, margin: float = 0.5):
+    """Separate the best *accepted* candidate from the best *rejected* one.
+
+    This is where the equivalence relation earns its keep.  Enumerating an
+    equivalence class only lets the model pick among strings we thought of;
+    judging the model's *own* candidates lets it pick among strings it thought
+    of, which is where the correct alternative spellings actually live.
+
+    Parameters
+    ----------
+    logp : (B, K)   sequence log-probability of each candidate under the model
+    accepted : (B, K) bool   candidate is a correct IDS of the input glyph
+
+    Returns
+    -------
+    loss : (B,) with ``relu(max_rejected - logsumexp_accepted + margin)`` where
+           both sets are non-empty; ``-logsumexp_accepted`` where every candidate
+           is accepted; ``0`` where none is (the caller substitutes plain CE).
+
+    A hinge rather than a softmax-weighted error keeps the gradient sparse: once
+    the best wrong answer is far enough below the best right one, that sample
+    stops contributing, and the run does not spend steps re-winning arguments it
+    has already won.
+
+    A large *finite* sentinel is used rather than -inf: -inf would make
+    ``isfinite`` useless as an emptiness test, and an ``inf`` sitting in the
+    branch not selected by ``where`` still poisons the backward pass.  Emptiness
+    is detected from the masks instead.
+    """
+    sentinel = -1e9
+    pos_lse = torch.logsumexp(logp.masked_fill(~accepted, sentinel), dim=1)
+    neg_max = logp.masked_fill(accepted, sentinel).max(dim=1).values
+
+    has_pos = accepted.any(dim=1)
+    has_neg = (~accepted).any(dim=1)
+
+    hinge = torch.relu(neg_max - pos_lse + margin)
+    push_up = -pos_lse
+
+    loss = torch.zeros_like(pos_lse)
+    loss = torch.where(has_pos & has_neg, hinge, loss)
+    loss = torch.where(has_pos & ~has_neg, push_up, loss)
+    return loss, has_pos
+
+
+def _score_candidates(
+    model, images: torch.Tensor, cands: list[list[int]], tok, device, vocab: int
+) -> torch.Tensor:
+    """Teacher-forced sequence log-probability of each candidate, with grad."""
+    B = len(cands)
+    width = max(1, max(len(c) for c in cands))
+    padded = [c + [tok.pad_id] * (width - len(c)) for c in cands]
+    ids = torch.tensor(padded, dtype=torch.long, device=device)  # (B, width), EOS then pads
+
+    L = width - 1
+    inp = torch.full((B, L), tok.pad_id, dtype=torch.long, device=device)
+    inp[:, 0] = tok.bos_id
+    if L > 1:
+        inp[:, 1:] = ids[:, : L - 1]
+    tgt = ids[:, 1:]  # (B, L): last column is the EOS of each candidate
+    nll = F.cross_entropy(
+        model(images, inp).reshape(-1, vocab),
+        tgt.reshape(-1),
+        reduction="none",
+        ignore_index=tok.pad_id,  # positions after EOS contribute zero
+    ).view(B, L)
+    return -nll.sum(dim=1)
 
 
 def _marginal_step(
@@ -374,12 +522,15 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--save-dir", default="checkpoints")
     ap.add_argument("--run-name", default="gen_extj")
+    ap.add_argument("--loss", choices=["ce", "marginal", "margin"], default="ce",
+                    help="ce = plain cross entropy (warm start); margin = equivalence-aware "
+                         "structured loss over the model's own K-best candidates")
+    ap.add_argument("--cand-k", type=int, default=4, help="candidates per image for --loss margin")
+    ap.add_argument("--margin", type=float, default=0.5, help="hinge margin for --loss margin")
     ap.add_argument("--multi-ref", type=int, default=1,
-                    help="k valid IDS descriptions per glyph. Default 1 = plain CE: on this dataset "
-                         "the label is a function of the character (0/102,019 have two labels), so "
-                         "there is no conflicting supervision for a set-valued objective to fix")
+                    help="--loss marginal only: how many equivalence-class members to sample per glyph")
     ap.add_argument("--multi-ref-cap", type=int, default=8,
-                    help="|T(x)|: how many valid descriptions are kept per glyph")
+                    help="--loss marginal only: |T(x)|, writable descriptions kept per glyph")
     ap.add_argument("--resume", default="")
     ap.add_argument("--len-alpha", type=float, default=0.0,
                     help="length normalisation exponent when choosing between finished IDS")
@@ -505,11 +656,22 @@ def main() -> None:
         t0 = time.time()
         run = 0.0
         nb = 0
+        run_acc = 0.0
+        run_nopos = 0
+        run_samp = 0
         for batch in train_loader:
             images = batch["image"].to(device, non_blocking=True)
             tokens = batch["tokens"].to(device, non_blocking=True)
             opt.zero_grad(set_to_none=True)
-            if pool is None:
+            if args.loss == "margin":
+                loss, st = _structured_step(
+                    model, images, batch["ids"], tok, device,
+                    cand_k=args.cand_k, margin=args.margin,
+                )
+                run_acc += st["accept_rate"]
+                run_nopos += st["no_positive"]
+                run_samp += images.shape[0]
+            elif pool is None:
                 inp, tgt = tokens[:, :-1], tokens[:, 1:]
                 logits = model(images, inp)
                 loss = F.cross_entropy(
@@ -528,6 +690,12 @@ def main() -> None:
                 print(f"  e{epoch} {nb}/{len(train_loader)} loss {run/nb:.4f} "
                       f"lr {opt.param_groups[0]['lr']:.2e} ({time.time()-t0:.0f}s)", flush=True)
         print(f"epoch {epoch}: train loss {run/max(1,nb):.4f} ({time.time()-t0:.0f}s)", flush=True)
+        if args.loss == "margin":
+            print(
+                f"  candidate accept rate {run_acc/max(1,nb):.4f}, "
+                f"samples with no correct candidate {run_nopos}/{max(1,run_samp)}",
+                flush=True,
+            )
 
         if epoch % args.eval_every == 0 or epoch == args.epochs:
             model.eval()

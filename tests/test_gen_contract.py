@@ -302,3 +302,100 @@ def test_expressible_rejects_unknown_symbols():
     unk = tok._token_to_id["<UNK>"]
     assert _expressible(tok, "⿰木对", unk)
     assert not _expressible(tok, "⿰木子", unk)  # 子 unseen by this vocab
+
+
+# --- 6. the equivalence-aware structured loss -------------------------------
+def test_hinge_is_zero_once_the_gap_is_satisfied():
+    from tools.train_gen import structural_margin_loss
+
+    logp = torch.tensor([[0.0, -0.5, -9.0, -9.0]])
+    accepted = torch.tensor([[True, True, False, False]])
+    loss, has_pos = structural_margin_loss(logp, accepted, margin=0.5)
+    assert bool(has_pos[0])
+    assert float(loss[0]) == 0.0
+
+
+def test_hinge_pushes_when_a_wrong_candidate_outranks_the_right_one():
+    from tools.train_gen import structural_margin_loss
+
+    logp = torch.tensor([[-0.3, -0.4, 0.0, -2.0]])
+    accepted = torch.tensor([[True, True, False, False]])
+    loss, _ = structural_margin_loss(logp, accepted, margin=0.5)
+    pos = torch.logsumexp(torch.tensor([-0.3, -0.4]), dim=0)
+    want = float(torch.relu(0.0 - pos + 0.5))
+    assert abs(float(loss[0]) - want) < 1e-5, (float(loss[0]), want)
+
+
+def test_loss_depends_only_on_mass_not_on_which_member_is_accepted():
+    from tools.train_gen import structural_margin_loss
+
+    logp = torch.tensor([[-0.4, -0.4, -0.4, -0.1]])
+    c = structural_margin_loss(logp, torch.tensor([[True, True, False, False]]))[0]
+    d = structural_margin_loss(logp, torch.tensor([[False, True, True, False]]))[0]
+    assert abs(float(c) - float(d)) < 1e-6
+
+
+def test_all_accepted_gives_push_up_only():
+    from tools.train_gen import structural_margin_loss
+
+    logp = torch.tensor([[-1.0, -1.5]])
+    loss, has_pos = structural_margin_loss(logp, torch.tensor([[True, True]]), margin=0.5)
+    want = float(-torch.logsumexp(torch.tensor([-1.0, -1.5]), dim=0))
+    assert abs(float(loss[0]) - want) < 1e-5
+    assert not bool((loss < 0).any())
+
+
+def test_none_accepted_reports_no_positive():
+    from tools.train_gen import structural_margin_loss
+
+    loss, has_pos = structural_margin_loss(
+        torch.tensor([[-1.0, -2.0]]), torch.tensor([[False, False]])
+    )
+    assert not bool(has_pos[0])
+    assert float(loss[0]) == 0.0
+
+
+def test_gradient_moves_the_correct_second_ranked_candidate_up():
+    from tools.train_gen import structural_margin_loss
+
+    logp = torch.tensor([[-1.0, -1.3]], requires_grad=True)
+    accepted = torch.tensor([[False, True]])
+    loss, _ = structural_margin_loss(logp, accepted, margin=0.5)
+    assert float(loss[0]) > 0
+    grad = torch.autograd.grad(loss[0], logp)[0]
+    assert grad[0, 1] < 0, grad
+    assert grad[0, 0] > 0, grad
+
+
+def test_structured_step_end_to_end_with_stub_acceptor():
+    from model.tokenizer import IDSTokenizer
+    from tools.train_gen import _structured_step
+
+    torch.manual_seed(0)
+    golds = ["-木对", "-一土"]
+    tok = IDSTokenizer.from_labels(golds)
+    model = IDSOCRModel(
+        vocab_size=tok.vocab_size,
+        bos_id=tok.bos_id,
+        eos_id=tok.eos_id,
+        pad_id=tok.pad_id,
+        img_size=32,
+        embed_dim=32,
+        enc_depth=1,
+        dec_depth=1,
+        num_heads=4,
+        max_seq_len=24,
+        dropout=0.0,
+    )
+    images = torch.randn(2, 1, 32, 32)
+    seen: list[tuple[str, str]] = []
+
+    def accept(pred: str, gold: str) -> bool:
+        seen.append((pred, gold))
+        return gold in pred
+
+    loss, stats = _structured_step(model, images, golds, tok, "cpu", cand_k=3, accept=accept)
+    assert torch.isfinite(loss)
+    assert loss.requires_grad
+    assert len(seen) == 6, seen
+    assert set(stats) == {"accept_rate", "no_positive", "hinge_active"}
