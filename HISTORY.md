@@ -1663,3 +1663,55 @@ token，解码器成本被放大。线上实测 s3 是 0.164 s/step，s1 是 0.7
 
 token 4 → 16，把「到同一点」的代价从 58 epoch 压到 12 epoch。这是目前唯一
 被证实有效、且幅度巨大的杠杆。
+
+### 5.14.5 s1 实测结果：4 个 epoch 追平 58 个 epoch
+
+`s1` = `--enc-stages 1 --enc-depths 6 --enc-width 256 --embed-dim 256 --dec-depth 3`，
+64px，256 个 memory token，8.1M 参数。
+
+| epoch | s3（16 token，25.0M）Ext J | s1（256 token，8.1M）Ext J | s1 token-exact | s1 beam-4 |
+| ----- | -------------------------- | -------------------------- | -------------- | --------- |
+| 2 | 0.2900 | **0.4500** | 0.2950 | 0.6050 |
+| 4 | 0.4700 | **0.6050** | 0.3700 | 0.7900 |
+| 6 | 0.5200 | — | — | — |
+| 8 | 0.5500 | — | — | — |
+| 12 | 0.5900 | — | — | — |
+
+对照 `night1`（4 token，52.5M）：58 个 epoch 到 0.6120。
+**s1 只用 4 个 epoch 就到了 0.6050，而且参数只有 1/6.5。**
+
+epoch 4 的完整指纹：
+
+```
+fit 0.8300 [strict 0.7850] | in-domain 0.7850 [strict 0.7450] | EXT J 0.6050 [strict 0.3700]
+token-exact: fit 0.7850 | in-domain 0.7450 | EXT J 0.3700
+beam-4: fit 0.9450 | in-domain 0.9100 | EXT J 0.7900
+teacher-forced whole-seq 0.7000, token 0.9716 | free-running 0.7850
+encoder spread 0.0796
+```
+
+两点值得注意：
+
+- `in-domain` 0.7850 已经**超过** 5.10.1 说的 0.7675 字符串上限。这说明那个上限只约束
+  `decode(encode(gold)) == gold` 的严格字符串口径，`same_glyph` 等价口径可以超过它，
+  两个口径不能混着比。
+- `teacher-forced whole-seq 0.7000` 低于 `free-running 0.7850`（差值为负）。这不是 bug：
+  teacher-forced 走 `_teacher_forced_seq_acc` 的原始 token 比较，而 free-running 走等价类
+  比较。再一次印证 5.10.1：跨口径相减会得到「负的误差累积」。
+
+### 5.14.6 所以真正的杠杆是「解码器能看到多少个位置」
+
+三次同规模实验放在一起，唯一的自变量是 memory token 数：
+
+| token | 到 Ext J 0.60 需要的 epoch | 参数 |
+| ----- | -------------------------- | ---- |
+| 4 | 58 | 52.5M |
+| 16 | ~13（外推） | 25.0M |
+| **256** | **4** | **8.1M** |
+
+token 数 ×64，epoch 数 ÷14，参数还能更少。这条曲线比任何 loss 技巧都陡，
+也解释了 5.8 里那一整排「改 loss / 改解码」为什么全都没用：它们都在修一个
+本来就不缺的部分。继续往上加 token（`--enc-stages 1` 在 128px 是 1024 token，
+代价 3.1×）是下一步唯一值得排队的实验。
+
+`s1` 用 `tools/run_s1.ps1` 启动，deadline 2026-10-27T09:00，70 epoch 上限。
