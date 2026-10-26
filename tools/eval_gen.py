@@ -160,6 +160,7 @@ def main() -> None:
         num_heads=ca.get("num_heads", 8),
         max_seq_len=ca.get("max_seq_len", 96),
         dropout=ca.get("dropout", 0.1),
+        enc_stages=ca.get("enc_stages"),
     ).to(device)
     model.load_state_dict(ck["model_state_dict"])
     model.eval()

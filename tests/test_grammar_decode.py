@@ -95,7 +95,38 @@ def test_no_idc_allowed_after_complete_tree():
 
 
 def test_every_idc_has_arity():
-    assert all(v in (2, 3) for v in IDC_ARITY.values())
+    """Unary operators exist: ⿾/⿿ mirror a single operand.  The table is copied
+    from the parser rather than hard-coded, because a stale copy made the
+    automaton reject 95 gold labels that use them."""
+    assert all(v in (1, 2, 3) for v in IDC_ARITY.values())
+    assert {v for v in IDC_ARITY.values()} == {1, 2, 3}
+
+
+def test_stroke_chain_bracket_is_a_leaf():
+    """`#(丨b一-丨)` tokenizes to `[`, primitives, `-`, `]` and is one leaf.
+
+    The group must therefore claim a parent slot when it closes; otherwise every
+    label whose last component is a stroke chain ends with "stack not empty".
+    """
+    st, g = feed(["⿰", "木", "[", "#(S)", "#(H)", "-", "#(S)", "]"])
+    assert st is not None and g.complete(*st)
+
+
+def test_stroke_chain_bracket_cannot_overfill_a_node():
+    assert feed(["⿰", "[", "#(S)", "]", "[", "#(S)", "]", "木"])[0] is None
+
+
+def test_stroke_chain_bracket_needs_a_parent_slot():
+    """A complete tree has no slot left, so a stroke chain cannot follow it."""
+    st, g = feed(["木"])
+    assert g.complete(*st)
+    assert feed(["木", "[", "#(S)", "]"])[0] is None
+
+
+def test_modifier_param_still_consumes_no_slot():
+    """`[1:]` is a single parameter token, not a node: it may sandwich a leaf."""
+    st, g = feed(["⿰", "[1:2]", "木", "[1:2]", "对"])
+    assert st is not None and g.complete(*st)
 
 
 def test_punctuation_inside_primitives_is_not_a_node():

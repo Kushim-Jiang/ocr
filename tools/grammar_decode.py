@@ -13,21 +13,31 @@ never becomes probable -- a decoder defect, not a recognition one.
 reachable only when the tree is complete.  It looks at no candidate character
 list, so decoding stays purely generative: the model still writes the IDS.
 
-Bracketed parameters (``⿰[1:2]AB``) are opaque modifiers -- allowed anywhere,
-never counted as a node -- so the automaton is exact for the ~91% of labels
-without them and merely permissive for the rest.
+Two different things wear brackets, and the tokenizer tells them apart:
+
+* A traversal modifier such as ``[1:]``, ``[.,]`` or ``[l,b]`` stays one token,
+  so it lands in ``is_param`` and is treated as opaque: it may appear anywhere
+  and is never counted as a node.
+* A stroke chain such as ``#(丨b一-丨)`` is split into ``['[', '#(S)', '#(H)',
+  '-', '#(S)', ']']``.  That group *is* a leaf (the renderer draws its strokes),
+  so closing it consumes one parent slot exactly like any other leaf.
 """
 
 from __future__ import annotations
 
 import torch
 
-IDC_ARITY = {
-    "⿰": 2, "⿱": 2, "⿲": 3, "⿳": 3,
-    "⿴": 2, "⿵": 2, "⿶": 2, "⿷": 2,
-    "⿸": 2, "⿹": 2, "⿺": 2, "⿻": 2,
-    "⿼": 2, "⿽": 2, "⿾": 2, "⿿": 2,
-}
+try:  # the parser owns the operator set; hard-coding it here caused a bug
+    from idsparser.parser import IDC_ARITY as _PARSER_ARITY
+
+    IDC_ARITY: dict[str, int] = dict(_PARSER_ARITY)
+except Exception:  # noqa: BLE001 - grammar must still import without the parser
+    IDC_ARITY = {
+        "⿰": 2, "⿱": 2, "⿲": 3, "⿳": 3,
+        "⿴": 2, "⿵": 2, "⿶": 2, "⿷": 2,
+        "⿸": 2, "⿹": 2, "⿺": 2, "⿻": 2,
+        "⿼": 2, "⿽": 2, "⿾": 1, "⿿": 1,
+    }
 
 SPECIAL = {"<BOS>", "<EOS>", "<PAD>", "<UNK>"}
 
@@ -107,14 +117,28 @@ class IdsGrammar:
         return depth == 0 and not stack
 
     def advance(self, stack: list[int], depth: int, tid: int):
-        """State after consuming *tid*, or ``None`` when *tid* is illegal."""
+        """State after consuming *tid*, or ``None`` when *tid* is illegal.
+
+        ``depth > 0`` means "inside a multi-token bracket group", i.e. inside a
+        stroke chain.  Such a group is a single leaf, so the slot is claimed when
+        the group *closes*, not when it opens -- until ``]`` arrives we cannot
+        know whether the group is a real node or an empty ``[]``.
+        """
         if depth > 0:
             if bool(self.is_br_close[tid]):
-                return stack, 0
+                if not stack:  # a leaf with nowhere to go
+                    return None
+                new = list(stack)
+                new[-1] -= 1
+                while new and new[-1] == 0:
+                    new.pop()
+                return new, 0
             if bool(self.is_inner[tid]):
                 return stack, depth
             return None
         if bool(self.is_br_open[tid]):
+            if not stack:  # complete tree, and a stroke chain is not a modifier
+                return None
             return stack, 1
         if bool(self.is_param[tid]):
             return stack, 0

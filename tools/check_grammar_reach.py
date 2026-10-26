@@ -1,17 +1,16 @@
 """Is grammar-constrained decoding excluding reachable labels?
 
-Teacher-forced whole-sequence accuracy is 1.0000 on the validation split while
-free-running decoding gives 0.7583.  That combination should be impossible:
-position 0 sees only BOS in both cases, so if every position is correct given the
-true prefix, greedy decoding should reproduce the sequence exactly.
-
-The remaining explanation is that the decoder is being *prevented* from emitting
-the right token -- the grammar automaton decides which tokens are legal, and a
-label whose tokens the automaton rejects can never be produced no matter how good
-the model is.  This script measures that directly:
+Grammar-constrained decoding is only sound if every gold label is reachable: a
+label whose tokens the automaton rejects can never be produced, no matter how
+good the model is.  This script measures that directly:
 
   * how many validation labels the automaton cannot emit at all;
   * unconstrained greedy vs grammar-constrained greedy on the same images.
+
+Earlier runs of this script reported every label as unreachable, which was a bug
+in the helper (it fed ``<EOS>`` to ``advance``), not a grammar defect.  See
+HISTORY.md 5.13 for the two real defects found this way: stroke-chain brackets
+must claim a parent slot, and ``⿾``/``⿿`` are unary operators.
 """
 
 from __future__ import annotations
@@ -51,6 +50,7 @@ def main() -> None:
         dec_depth=a["dec_depth"],
         num_heads=a["num_heads"],
         max_seq_len=a["max_seq_len"],
+        enc_stages=a.get("enc_stages"),
     ).cuda()
     model.load_state_dict(ck["model_state_dict"])
     model.eval()
@@ -64,16 +64,23 @@ def main() -> None:
     gram = IdsGrammar(tok._id_to_token, tok.eos_id)
 
     def reachable(ids_str: str) -> bool:
-        ids = tok.encode(ids_str, max_len=a["max_seq_len"])
+        """True when the automaton can emit every token *and* ends complete.
+
+        Feeding ``encode()``'s ids directly was wrong twice over: it includes the
+        terminating ``<EOS>``, which ``advance`` must reject, so every label came
+        back "unreachable" and the count was meaningless.  Walk the label's
+        ``tokenize()`` output instead and finish with a completeness check.
+        """
         stack, depth = gram.start(), 0
-        for t in ids[1:]:
-            if t == tok.pad_id:
-                break
-            r = gram.advance(stack, depth, t)
+        for t in tok.tokenize(ids_str):
+            tid = tok._token_to_id.get(t)
+            if tid is None:
+                return False
+            r = gram.advance(stack, depth, tid)
             if r is None:
                 return False
             stack, depth = r
-        return True
+        return gram.complete(stack, depth)
 
     bad = [e["ids"] for e in va if not reachable(e["ids"])]
     print(f"val labels the automaton cannot emit: {len(bad)}/{len(va)}")
