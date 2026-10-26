@@ -540,7 +540,7 @@ def eval_split(
     number would compare two different strings and means nothing.
     """
     model.eval()
-    strict = equiv = total = topk = 0
+    strict = equiv = total = topk = tok_exact = 0
     gram = IdsGrammar(tokenizer._id_to_token, tokenizer.eos_id)
     i = 0
     enc_spread = 0.0
@@ -586,6 +586,16 @@ def eval_split(
                 equiv += 1
             elif same_glyph(pred, gold):
                 equiv += 1
+            # Token-level exactness avoids the tokenizer round-trip ceiling: the
+            # string metric saturates at 0.7675 because tokenize resolves
+            # characters to stroke primitives and decode cannot undo that, so a
+            # perfect model still scores 0.7675 on strings.  Without this number a
+            # genuinely improving model looks stuck.
+            gold_ids = tokenizer.encode(gold, max_len=max_len)
+            if tokenizer.eos_id in gold_ids:
+                gold_ids = gold_ids[: gold_ids.index(tokenizer.eos_id) + 1]
+            if list(cands[0])[: len(gold_ids)] == gold_ids:
+                tok_exact += 1
             if any(t == gold or same_glyph(t, gold) for t in texts if t):
                 topk += 1
         if limit and total >= limit:
@@ -596,6 +606,7 @@ def eval_split(
         "strict": strict / n,
         "equiv": equiv / n,
         "topk": topk / n,
+        "tok_exact": tok_exact / n,
         "beam": beam,
         "enc_spread": enc_spread / max(1, enc_batches),
     }
@@ -720,6 +731,9 @@ def main() -> None:
     ap.add_argument("--max-seq-len", type=int, default=96)
     ap.add_argument("--embed-dim", type=int, default=256)
     ap.add_argument("--enc-depth", type=int, default=4)
+    ap.add_argument("--accum", type=int, default=1,
+                    help="gradient accumulation steps; effective batch is batch_size*accum. Needed "
+                         "for large image sizes, where a useful batch does not fit in memory")
     ap.add_argument("--enc-stages", type=int, default=0,
                     help="number of Swin stages. 0 keeps all four. Fewer stages means a coarser "
                          "feature pyramid but MORE spatial tokens to cross-attend to: at 64 px, "
@@ -1014,7 +1028,8 @@ def main() -> None:
         for batch in active_loader:
             images = batch["image"].to(device, non_blocking=True)
             tokens = batch["tokens"].to(device, non_blocking=True)
-            opt.zero_grad(set_to_none=True)
+            if (nb % args.accum) == 0:
+                opt.zero_grad(set_to_none=True)
             if use_margin:
                 loss, st = _structured_step(
                     model, images, batch["ids"], tok, device,
@@ -1071,10 +1086,16 @@ def main() -> None:
                 )
             else:
                 loss = _marginal_step(model, pool, batch, images, tok, args.multi_ref, device)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
-            sched.step()
+            # Gradient accumulation: scale by 1/accum so the accumulated gradient
+            # equals the mean over the effective batch, then step only every
+            # `accum` micro-batches.  This is what makes a large image size usable
+            # when the corresponding batch does not fit in memory.
+            (loss / args.accum).backward()
+            if (nb + 1) % args.accum == 0:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                opt.step()
+                sched.step()
+                opt.zero_grad(set_to_none=True)
             step += 1
             run += loss.item()
             nb += 1
@@ -1106,6 +1127,12 @@ def main() -> None:
                 f"  fit(train imgs) {t['equiv']:.4f} [strict {t['strict']:.4f}] n={t['n']}"
                 f" | in-domain {v['equiv']:.4f} [strict {v['strict']:.4f}] n={v['n']}"
                 f" | EXT J {h['equiv']:.4f} [strict {h['strict']:.4f}] n={h['n']}",
+                flush=True,
+            )
+            print(
+                f"  token-exact (string metric caps at ~0.767): "
+                f"fit {t['tok_exact']:.4f} | in-domain {v['tok_exact']:.4f} | "
+                f"EXT J {h['tok_exact']:.4f}",
                 flush=True,
             )
             print(
