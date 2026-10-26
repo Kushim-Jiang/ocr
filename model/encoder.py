@@ -133,7 +133,13 @@ class SwinEncoder(nn.Module):
     unseen characters depend on exactly that spatial detail, so the number of
     stages is exposed: three stages give 4x4 = 16 tokens, two give 8x8 = 64.  Fewer
     stages is also *cheaper*, since a whole stage and its patch merge disappear.
+
+    ``depths`` holds the block count per stage and ``nhead`` the head count; both
+    are sliced to ``stages``.  Note the two are index-aligned, so shortening one
+    without the other silently pairs blocks with the wrong head count.
     """
+
+    DEFAULT_DEPTHS: tuple[int, ...] = (2, 2, 6, 2)
 
     def __init__(
         self,
@@ -153,6 +159,7 @@ class SwinEncoder(nn.Module):
             stages = max(1, min(stages, len(depths)))
             depths = tuple(depths[:stages])
             nhead = tuple(nhead[:stages])
+        self.depths = tuple(depths)
         self.pe = nn.Conv2d(in_chans, embed_dim, patch_size, patch_size)
         self.nb = nn.LayerNorm(embed_dim)
         dim = embed_dim

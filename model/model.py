@@ -10,11 +10,50 @@ tokens = model.generate(images, max_len=64)        # inference
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import torch
 from torch import nn
 
 from .encoder import SwinEncoder
 from .decoder import TransformerDecoder
+
+
+def _resolve_depths(enc_depth: int | None, enc_depths: Sequence[int] | None) -> tuple[int, ...]:
+    """Encoder block counts per stage.
+
+    ``enc_depth`` used to be accepted and silently ignored -- the encoder always
+    ran its built-in pyramid ``(2, 2, 6, 2)`` -- so every "``--enc-depth N``"
+    experiment was comparing a model against itself.  It now means *blocks per
+    stage*, and ``enc_depths`` sets the stages individually.  Leaving both unset
+    keeps the historical pyramid, so older checkpoints still rebuild.
+    """
+    if enc_depths is not None:
+        return tuple(int(d) for d in enc_depths)
+    if enc_depth is not None:
+        return (int(enc_depth),) * len(SwinEncoder.DEFAULT_DEPTHS)
+    return SwinEncoder.DEFAULT_DEPTHS
+
+
+def model_kwargs_from_checkpoint(ck: dict) -> dict:
+    """Architecture kwargs recorded in a checkpoint's ``args``.
+
+    Every tool that rebuilds a model from a checkpoint must go through this, so
+    that a checkpoint always comes back as the model that produced it.
+    """
+    ca = ck.get("args") or {}
+    return {
+        "img_size": ca.get("image_size", 128),
+        "patch_size": ca.get("patch_size", 4),
+        "embed_dim": ca.get("embed_dim", 256),
+        "enc_width": ca.get("enc_width", 128),
+        "enc_depths": ca.get("enc_depths"),
+        "dec_depth": ca.get("dec_depth", 6),
+        "num_heads": ca.get("num_heads", 8),
+        "max_seq_len": ca.get("max_seq_len", 96),
+        "dropout": ca.get("dropout", 0.1),
+        "enc_stages": ca.get("enc_stages"),
+    }
 
 
 class IDSOCRModel(nn.Module):
@@ -27,9 +66,11 @@ class IDSOCRModel(nn.Module):
         eos_id: int,
         pad_id: int,
         img_size: int = 128,
-        patch_size: int = 8,
+        patch_size: int = 4,
         embed_dim: int = 256,
-        enc_depth: int = 6,
+        enc_width: int = 128,
+        enc_depth: int | None = None,
+        enc_depths: Sequence[int] | None = None,
         dec_depth: int = 6,
         num_heads: int = 8,
         max_seq_len: int = 128,
@@ -43,12 +84,15 @@ class IDSOCRModel(nn.Module):
 
         self.encoder = SwinEncoder(
             img_size=img_size,
+            patch_size=patch_size,
             in_chans=1,
-            embed_dim=128,  # Swin base dim
+            embed_dim=enc_width,  # Swin base dim; was hard-coded at 128
+            depths=_resolve_depths(enc_depth, enc_depths),
             out_dim=embed_dim,
             drop=dropout,
             stages=enc_stages,
         )
+        self.enc_depths = self.encoder.depths
 
         self.decoder = TransformerDecoder(
             vocab_size=vocab_size,

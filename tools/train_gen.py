@@ -730,7 +730,17 @@ def main() -> None:
     ap.add_argument("--image-size", type=int, default=128)
     ap.add_argument("--max-seq-len", type=int, default=96)
     ap.add_argument("--embed-dim", type=int, default=256)
-    ap.add_argument("--enc-depth", type=int, default=4)
+    ap.add_argument("--enc-depth", type=int, default=None,
+                    help="encoder blocks PER STAGE. Omit to keep the historical pyramid (2,2,6,2); "
+                         "this argument used to be accepted and ignored")
+    ap.add_argument("--enc-depths", default=None,
+                    help="comma-separated block counts, one per stage, e.g. '6' or '2,2,2'")
+    ap.add_argument("--enc-width", type=int, default=128,
+                    help="Swin base width. With --enc-stages 1 there are no patch merges, so this "
+                         "IS the width of every memory token; the hard-coded 128 was too narrow "
+                         "once the pyramid that used to widen to 512/1024 was removed")
+    ap.add_argument("--patch-size", type=int, default=4,
+                    help="encoder patch size; 4 at 64 px gives a 16x16 initial grid")
     ap.add_argument("--accum", type=int, default=1,
                     help="gradient accumulation steps; effective batch is batch_size*accum. Needed "
                          "for large image sizes, where a useful batch does not fit in memory")
@@ -919,21 +929,29 @@ def main() -> None:
     tr_loader = DataLoader(tr_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
     ho_loader = DataLoader(ho_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
 
+    enc_depths = None
+    if args.enc_depths:
+        enc_depths = tuple(int(x) for x in str(args.enc_depths).split(",") if x.strip())
     model = IDSOCRModel(
         vocab_size=tok.vocab_size,
         bos_id=tok.bos_id,
         eos_id=tok.eos_id,
         pad_id=tok.pad_id,
         img_size=args.image_size,
+        patch_size=args.patch_size,
         embed_dim=args.embed_dim,
+        enc_width=args.enc_width,
         enc_depth=args.enc_depth,
+        enc_depths=enc_depths,
         enc_stages=args.enc_stages or None,
         dec_depth=args.dec_depth,
         num_heads=args.num_heads,
         max_seq_len=args.max_seq_len,
         dropout=args.dropout,
     ).to(device)
-    print(f"params {sum(p.numel() for p in model.parameters()):,}")
+    # Record the resolved architecture so a checkpoint always rebuilds as itself.
+    args.enc_depths = list(model.enc_depths)
+    print(f"params {sum(p.numel() for p in model.parameters()):,}  enc_depths {model.enc_depths}")
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     total_steps = args.epochs * len(train_loader)

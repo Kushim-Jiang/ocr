@@ -32,7 +32,7 @@ from torchvision import transforms
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from model.model import IDSOCRModel
+from model.model import IDSOCRModel, model_kwargs_from_checkpoint
 from model.tokenizer import IDSTokenizer
 from tools.grammar_decode import IdsGrammar, constrained_beam
 from tools.target_set import same_glyph
@@ -153,14 +153,7 @@ def main() -> None:
         bos_id=tok.bos_id,
         eos_id=tok.eos_id,
         pad_id=tok.pad_id,
-        img_size=ca.get("image_size", 128),
-        embed_dim=ca.get("embed_dim", 256),
-        enc_depth=ca.get("enc_depth", 4),
-        dec_depth=ca.get("dec_depth", 4),
-        num_heads=ca.get("num_heads", 8),
-        max_seq_len=ca.get("max_seq_len", 96),
-        dropout=ca.get("dropout", 0.1),
-        enc_stages=ca.get("enc_stages"),
+        **model_kwargs_from_checkpoint(ck),
     ).to(device)
     model.load_state_dict(ck["model_state_dict"])
     model.eval()

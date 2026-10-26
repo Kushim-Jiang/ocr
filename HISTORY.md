@@ -1589,3 +1589,77 @@ TERNARY_IDCS = frozenset("⿲⿳")                     # 3 个
 注意 `fit`（0.82）明显高于 `in-domain`（0.675），而 `in-domain` 又高于 `Ext J`（0.59）：
 两级泛化差距都还在，说明瓶颈是**表征分辨率 + 泛化**，不是解码器、不是容量、不是像素分辨率。
 下一步就是 `--enc-stages 1`（256 个 memory token，14.9M 参数，同样的 s/sample）。
+
+## 5.14 两个「假参数」：`enc_depth` 与编码器宽度（2026-10-26 下午）
+
+在做 5.13.5 说的 `--enc-stages 1` 之前，先把配置链路查了一遍，结果发现
+**之前所有带 `--enc-depth` 的对照实验都是同一个模型在跟自己比**。
+
+### 5.14.1 `--enc-depth` 是死参数
+
+`model/model.py` 把 `enc_depth` 收进构造函数，然后**从来没往下传**：
+
+```python
+self.encoder = SwinEncoder(
+    img_size=img_size,
+    in_chans=1,
+    embed_dim=128,        # 写死
+    out_dim=embed_dim,
+    stages=enc_stages,    # depths 用 SwinEncoder 自己的默认 (2,2,6,2)
+)
+```
+
+所以编码器的深度永远是 `(2,2,6,2)` 按 `stages` 截断，`--enc-depth 2` 和
+`--enc-depth 6` 建出来的参数完全一样。`--patch-size` 属于同一类问题：
+`IDSOCRModel` 声明了它，但没传给编码器（编码器一直在用 4），而且默认值还写成了 8，
+一旦真的传下去就会悄悄改变所有旧 checkpoint 的架构。
+
+修法：
+
+- `enc_depth` 现在表示**每个 stage 的 block 数**（`(enc_depth,) * 4`）；
+- 新增 `enc_depths`，可以逐 stage 指定，例如 `--enc-depths 6` 或 `--enc-depths 2,2,2`；
+- 两个都不给时保持历史金字塔 `(2,2,6,2)`，**旧 checkpoint 照原样重建**
+  （已用 `night1_best.pt` 和 `s3_best.pt` 实测 `load_state_dict` 通过）；
+- `patch_size` 默认改成 4 并真正传下去；
+- `train_gen` 把**解析后**的 `enc_depths` 写回 checkpoint 的 `args`；
+- 新增 `model.model_kwargs_from_checkpoint(ck)`，`eval_gen` 改用它——
+  以前 `eval_gen` 不认 `enc_stages`，`s3_best.pt` 根本加载不了。
+
+### 5.14.2 去掉金字塔就等于去掉了宽度
+
+`SwinEncoder` 的基础宽度是写死的 128，靠 `PatchMerge` 在后续 stage 倍增到
+256/512/1024。`--enc-stages 1` 一个 merge 都不剩，于是：
+
+| 配置 | memory token | 参数 |
+| ---- | ------------ | ---- |
+| `stages=3`（s3，金字塔 `(2,2,6)`） | 16 | 25.0M |
+| `stages=1, widths=128, depths=10` | 256 | **5.3M** |
+
+也就是说单 stage 方案会顺手砍掉 80% 的参数，「分辨率」和「容量」被绑在一起，
+实验结论就说不清了。因此新增 `--enc-width`，把两件事拆开。
+
+### 5.14.3 实测（RTX 4060 Ti，batch 96，每样本毫秒）
+
+| 配置 | token | 参数 | ms/样本 | 相对 s3 |
+| ---- | ----- | ---- | ------- | ------- |
+| s3 `(2,2,6) w128 e256 d3` | 16 | 25.0M | 3.48 | 1.00× |
+| s1 `(10,) w128 e256 d3` | 256 | 5.3M | 4.42 | 1.27× |
+| s1 `(10,) w192 e256 d3` | 256 | 7.8M | 6.32 | 1.82× |
+| **s1 `(6,) w256 e256 d3`**（采用） | 256 | 8.1M | 5.52 | 1.59× |
+| s1 `(8,) w256 e256 d3` | 256 | 9.7M | 6.94 | 1.99× |
+| s2 `(4,4) 128px` | 256 | 17.6M | 11.50 | 3.31× |
+
+注意这张表**高估了 s3**：基准用的是长度 48 的假标签，而真实标签平均只有十几个
+token，解码器成本被放大。线上实测 s3 是 0.164 s/step，s1 是 0.76 s/step，
+即 **4.6×**（约 34 min/epoch），不是表里的 1.59×。
+
+选 `w256 (6,)` 而不是最省参数的 `w128 (10,)`：s3 连**训练集**都拟合不满
+（`fit` 0.82），说明瓶颈是优化/容量而不是过拟合，所以扁平编码器保留了真实宽度。
+
+### 5.14.4 现成的对照结论（可以直接引用）
+
+- 4 stage / 4 token / 52.5M：58 epoch 到 Ext J 0.6120
+- 3 stage / 16 token / 25.0M：**12 epoch** 到 Ext J 0.5900
+
+token 4 → 16，把「到同一点」的代价从 58 epoch 压到 12 epoch。这是目前唯一
+被证实有效、且幅度巨大的杠杆。
