@@ -67,6 +67,17 @@ class IdsGrammar:
             # so "grammar-constrained" output was not always parseable.  The
             # alphabet is defined by what the parser accepts, not by exclusion.
 
+        # What may appear *inside* a bracket parameter.  The tokenizer writes a
+        # stroke chain such as `#(-丿𠃌)` as ['[', '-', '#(P)', '#(HSg)', ']'],
+        # so brackets legitimately contain primitives, the dash separator and
+        # whole parameters.  Restricting the interior to parameters alone made the
+        # automaton reject 93 of 400 gold labels; measured on the same images,
+        # grammar-constrained decoding scored 0.44 whole-sequence while the
+        # unconstrained path scored ~0.88.  Operators stay forbidden inside a
+        # bracket, because allowing them let the decoder nest without bound
+        # (`[#(S)#(SH)⿹一口[#(S)]…`) and run to max_len without closing.
+        self.is_inner = (~self.is_idc) & (~self.is_special) & (~self.is_br_open)
+
         self._open_mask = ~self.is_special
         self._open_mask[eos_id] = False
         self._node_mask = self.is_idc | self.is_leaf | self.is_param | self.is_br_open
@@ -100,7 +111,7 @@ class IdsGrammar:
         if depth > 0:
             if bool(self.is_br_close[tid]):
                 return stack, 0
-            if bool(self.is_param[tid]):
+            if bool(self.is_inner[tid]):
                 return stack, depth
             return None
         if bool(self.is_br_open[tid]):
@@ -148,11 +159,12 @@ class IdsGrammar:
         complete = torch.zeros(self.vocab, dtype=torch.bool)
         complete[self.eos_id] = True
         node = self.is_idc | self.is_leaf | self.is_param | self.is_br_open
-        # Inside a bracket parameter nothing that starts a node may appear: the
-        # tokenizer emits complete `[...]` parameters as single tokens, so
-        # allowing operators there let the decoder build `[#(S)#(SH)⿹一口[#(S)]…`,
-        # which nests without bound and runs to max_len without terminating.
-        inner = self.is_param | self.is_br_close
+        # Inside a bracket parameter: stroke primitives, the dash separator and
+        # complete parameters are legal, `]` closes it.  Operators are not -- that
+        # is what let the decoder nest without bound and run to max_len.  Allowing
+        # only parameters here rejected stroke chains like `#(-丿𠃌)` and cost
+        # 93 of 400 gold labels.
+        inner = self.is_inner | self.is_br_close
         table = torch.stack([inner, complete, node]).to(device)
         self._table[key] = table
         return table

@@ -720,6 +720,11 @@ def main() -> None:
     ap.add_argument("--max-seq-len", type=int, default=96)
     ap.add_argument("--embed-dim", type=int, default=256)
     ap.add_argument("--enc-depth", type=int, default=4)
+    ap.add_argument("--enc-stages", type=int, default=0,
+                    help="number of Swin stages. 0 keeps all four. Fewer stages means a coarser "
+                         "feature pyramid but MORE spatial tokens to cross-attend to: at 64 px, "
+                         "4 stages give 4 tokens (2x2), 3 give 16 (4x4), 2 give 64 (8x8). Four "
+                         "vectors is very little for a glyph made of seven parts")
     ap.add_argument("--dec-depth", type=int, default=4)
     ap.add_argument("--num-heads", type=int, default=8)
     ap.add_argument("--dropout", type=float, default=0.1)
@@ -908,6 +913,7 @@ def main() -> None:
         img_size=args.image_size,
         embed_dim=args.embed_dim,
         enc_depth=args.enc_depth,
+        enc_stages=args.enc_stages or None,
         dec_depth=args.dec_depth,
         num_heads=args.num_heads,
         max_seq_len=args.max_seq_len,

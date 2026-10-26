@@ -34,6 +34,7 @@ class IDSOCRModel(nn.Module):
         num_heads: int = 8,
         max_seq_len: int = 128,
         dropout: float = 0.1,
+        enc_stages: int | None = None,
     ):
         super().__init__()
         self.bos_id = bos_id
@@ -46,6 +47,7 @@ class IDSOCRModel(nn.Module):
             embed_dim=128,  # Swin base dim
             out_dim=embed_dim,
             drop=dropout,
+            stages=enc_stages,
         )
 
         self.decoder = TransformerDecoder(

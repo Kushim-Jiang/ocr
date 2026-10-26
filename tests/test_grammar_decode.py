@@ -117,20 +117,24 @@ def test_punctuation_inside_primitives_is_not_a_node():
 
 
 def test_bracket_interior_admits_no_operators():
-    """Bracket parameters are single tokens; nesting nodes inside them diverged.
+    """Operators inside `[...]` diverge; primitives, dashes and params are legal.
 
-    Allowing operators after `[` let the decoder build
-    `[#(S)#(SH)⿹一口[#(S)]…`, which never closes and runs to max_len.
+    The tokenizer writes a stroke chain such as `#(-丿𠃌)` as
+    ``['[', '-', '#(P)', '#(HSg)', ']']``, so the interior must accept primitives
+    and the dash separator.  Restricting it to complete parameters alone rejected
+    93 of 400 gold labels.  Operators remain banned there: allowing them let the
+    decoder build `[#(S)#(SH)⿹一口[#(S)]…` and run to max_len without closing.
     """
-    tokens = ["<BOS>", "<EOS>", "<PAD>", "<UNK>", "⿰", "木", "[", "]", "[1:]", "-"]
+    tokens = ["<BOS>", "<EOS>", "<PAD>", "<UNK>", "⿰", "木", "[", "]", "[1:]", "-", "#(P)"]
     id2 = {i: t for i, t in enumerate(tokens)}
     g = IdsGrammar(id2, 1)
     mask = g.mask_table("cpu")[g.mask_type([1], 1)]
-    assert bool(mask[tokens.index("[1:]")])
-    assert bool(mask[tokens.index("]")])
-    assert not bool(mask[tokens.index("⿰")])
-    assert not bool(mask[tokens.index("木")])
-    assert not bool(mask[tokens.index("<EOS>")])
+    assert bool(mask[tokens.index("[1:]")]), "complete parameters are legal inside"
+    assert bool(mask[tokens.index("]")]), "the bracket must be closable"
+    assert bool(mask[tokens.index("-")]), "the dash separator is legal inside"
+    assert bool(mask[tokens.index("#(P)")]), "stroke primitives are legal inside"
+    assert not bool(mask[tokens.index("⿰")]), "operators must not nest in a bracket"
+    assert not bool(mask[tokens.index("<EOS>")]), "cannot end inside a bracket"
 
 
 def test_mask_table_has_three_rows_cached_per_device():

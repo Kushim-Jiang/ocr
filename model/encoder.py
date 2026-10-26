@@ -124,6 +124,17 @@ def _attn_mask(ws):
 
 
 class SwinEncoder(nn.Module):
+    """Swin encoder; ``stages`` controls how much spatial detail reaches the decoder.
+
+    With ``img_size=64``, ``patch_size=4`` and four stages the output grid collapses
+    to 2x2 = 4 tokens, which is very coarse for a glyph built from seven parts: the
+    decoder cross-attends to four vectors when it has to name a component that
+    occupies a small region.  In-domain accuracy is unaffected (it saturates), but
+    unseen characters depend on exactly that spatial detail, so the number of
+    stages is exposed: three stages give 4x4 = 16 tokens, two give 8x8 = 64.  Fewer
+    stages is also *cheaper*, since a whole stage and its patch merge disappear.
+    """
+
     def __init__(
         self,
         img_size=128,
@@ -135,8 +146,13 @@ class SwinEncoder(nn.Module):
         ws=8,
         drop=0.0,
         out_dim=256,
+        stages: int | None = None,
     ):
         super().__init__()
+        if stages is not None:
+            stages = max(1, min(stages, len(depths)))
+            depths = tuple(depths[:stages])
+            nhead = tuple(nhead[:stages])
         self.pe = nn.Conv2d(in_chans, embed_dim, patch_size, patch_size)
         self.nb = nn.LayerNorm(embed_dim)
         dim = embed_dim

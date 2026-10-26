@@ -407,6 +407,32 @@ def equivalent(a: str, b: str, cap: int = 64) -> bool:
     return ca in {canon(x) for x in target_set(b, cap)}
 
 
+def token_roundtrip(tok, s: str, max_len: int = 128) -> tuple[int, ...]:
+    """The token sequence the model would have to produce for *s*, cut at EOS.
+
+    String comparison is the wrong metric here.  ``IDSTokenizer.tokenize`` resolves
+    characters to stroke primitives -- ``#(-丿𠃌)`` becomes
+    ``['[', '-', '#(P)', '#(HSg)', ']']`` -- and ``decode`` simply joins the tokens,
+    so it yields ``[-#(P)#(HSg)]``.  The round trip is therefore lossy: measured over
+    400 labels only 307 (0.7675) survive it, and that number is exactly the value the
+    in-domain accuracy plateaus at.  A perfect model cannot score above it.
+
+    Comparing token sequences instead asks the question that matters and that the
+    training objective actually optimises: did the model emit the same token
+    sequence as the label?
+    """
+    ids = tok.encode(s, max_len=max_len)
+    if tok.eos_id in ids:
+        ids = ids[: ids.index(tok.eos_id) + 1]
+    return tuple(ids)
+
+
+def token_equal(tok, a: str, b: str, max_len: int = 128) -> bool:
+    if not a or not b:
+        return False
+    return token_roundtrip(tok, a, max_len) == token_roundtrip(tok, b, max_len)
+
+
 def same_glyph(pred: str, gold: str, cap: int = 256) -> bool:
     """Metric: does *pred* describe the same glyph as *gold*, however written?
 
