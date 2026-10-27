@@ -1,6 +1,6 @@
-# IDS OCR 训练报告
+﻿# IDS OCR 训练报告
 
-**日期**：2026-10-26
+**日期**：2026-10-26（结论于 2026-10-27 用统一口径重测后修订，见 §0、§2.4、§6.1）
 **范围**：图像 → 模型生成 IDS 串（生成式路线）的结构、训练方法、实测效果、已知缺陷与下一步。
 **替代**：[`2026-10-26-status-report.md`](./2026-10-26-status-report.md) 的结论部分已过时（那份写于当天上午，当时还没找到下面第 6 节的杠杆），但其第 3 节的非神经网络路线实测仍然有效。
 **长历史**：[`../HISTORY.md`](../HISTORY.md)，本文只保留可操作的部分。
@@ -9,23 +9,34 @@
 
 ## 0. 一页结论
 
-1. **唯一被证实的强杠杆是「解码器能交叉注意到的空间位置数」（memory token 数）**，不是 loss、不是候选重排、不是像素分辨率。
+1. **当前最好模型 `s2k`：1024 token（128px, patch 4, 1 stage, widths 256）、8.1M 参数、26 epoch。**
+   在**全部 4,405 张 Ext J**、beam 4、两种金标口径下同时是最好的：
 
-   | memory token | 编码器配置 | 参数 | 达到 Ext J ≈0.60 所需 epoch |
-   | ------------ | ---------- | ---- | --------------------------- |
-   | 4 | 4 stage Swin 金字塔 | 52.5M | **58** |
-   | 16 | 3 stage | 25.0M | **~13** |
-   | **256** | **1 stage 扁平，width 256** | **8.1M** | **4** |
+   | 模型 | token | 参数 | epoch | gly_raw | gly_rt | beam4_raw | beam4_rt |
+   | ---- | ----- | ---- | ----- | ------- | ------ | --------- | -------- |
+   | `night1` | 4 | 52.5M | 58 | 0.6068 | 0.7743 | 0.6928 | 0.8908 |
+   | `s3` | 16 | 25.0M | 12 | 0.6041 | 0.7757 | 0.6981 | 0.8988 |
+   | `s1` | 256 | 8.1M | 4 | 0.5557 | 0.7106 | 0.6624 | 0.8490 |
+   | **`s2k`** | **1024** | **8.1M** | **26** | **0.6518** | **0.8440** | **0.7276** | **0.9446** |
 
-   token ×64，epoch ÷14，参数还少 6.5 倍。
+   `s2k` 比此前最好成绩高 **+4.5 点（raw）/ +7.0 点（rt）**；beam-4 下只剩 **10.1 点** 的排序空间。
 
-2. **当前最好模型 `s1`**：64px 输入、256 token、8.1M 参数，epoch 4 时
-   Ext J **0.6050**（glyph 等价口径，n=200）、**beam-4 命中 0.7900**。
+2. **上一个版本的本文第 1 条结论（「256 token 用 4 个 epoch 就超过 4 token 的 58 个 epoch」）已作废。**
+   它同时踩了两个度量陷阱（§2.4）：拿 `s1` 的**往返口径**数字去比 `night1` 的**原始口径**数字，
+   而且两者都来自 `labels_extj.jsonl` **未打乱的前 200 行**，该子集比全集难 6～10 点。
+   在全集上、同口径下，`s1` epoch 4 实际**低于** `night1` epoch 58（0.7106 vs 0.7743 rt）。
+   **教训：跨模型比较必须同口径、同子集、且用全集。**
 
-3. **度量的坑比模型的坑更致命**。字符串口径有 **0.7675 硬上限**，把度量上限当成模型上限，
-   曾导致连续数天的错误结论。任何实验必须同时报 `glyph-equiv` 和 `token-exact`（第 2 节）。
+3. **token 数仍然有效，但它的作用不是「更快」，而是「更高」。**
+   1024 token 到 epoch 5 才追平 `s1` 的最好成绩（0.6350 vs 0.6050，训练器口径），
+   但上限高了 19 点（0.7950 vs 0.6050，训练器口径）。所以它是**容量杠杆**，不是**收敛速度杠杆**。
+   本次无法把「1024 token」与「128px 更多像素」分离，两者被同一个改动一起换掉了（§9.4）。
 
-4. **新增代码必须有测试**。本线程修掉的 8 个缺陷里有 5 个是「参数被静默忽略」类，
+4. **度量的坑比模型的坑更致命**。已确认三个独立陷阱：字符串往返的 **0.7675 硬上限**（§2.2）、
+   **金标往返 vs 原始**相差最多 15 点（§2.4）、**未打乱 head-200 子集**偏难 6～10 点（§2.4）。
+   任何实验必须同口径成对报 `gly_raw` / `gly_rt`，并在全集上复核。
+
+5. **新增代码必须有测试**。本线程修掉的 9 个缺陷里有 6 个是「参数被静默忽略」类，
    行为正确但数值完全不动，只有测试或打印指纹才能发现。
 
 ---
@@ -47,7 +58,7 @@
 
 ---
 
-## 2. 度量：三个口径，绝对不能混用
+## 2. 度量：口径与五个陷阱
 
 ### 2.1 三个口径
 
@@ -85,6 +96,41 @@
 - 任何新实验的报告必须成对出现 `glyph-equiv` 与 `token-exact`。
 - 任何带留出集的评测脚本，第一行要打印 `train chars ∩ holdout chars = 0`。
 - 跨模型比较必须在**同一评测循环、同一 n、同一 beam** 下做；n=200 时 1σ 约 3.5 个点。
+- **跨模型比较必须在全集（4,405）上做，并且同时报 raw 与 rt 两种金标口径**（§2.4）。
+
+### 2.4 另外两个度量陷阱（2026-10-27 查实，直接作废了旧结论）
+
+**坑四：训练器的金标是「往返后」的字符串，`eval_gen` 用的是原始标签，两者差最多 15 点。**
+
+`train_gen.eval_split` 在没传 `golds` 时用 `decode(encode(label))` 当金标；
+`eval_gen` 用存盘的 label。往返在 23% 的标签上会改变字符串，而模型输出的正是
+「往返空间」里的串，于是同一份权重、同一批图，两个口径差出一大截：
+
+```
+s2k_best, Ext J 前 200 张, 同一批评测 (temp/metric_gap.py)
+  strict_raw 0.4150   equiv_raw 0.6600      <- eval_gen 口径
+  strict_rt  0.4900   equiv_rt  0.7950      <- 训练器口径
+  往返改变了字符串的样本：35/200
+```
+
+全集上同一现象更大：`s1_best` 4405 张 **raw 0.5557 / rt 0.7106（差 15.5 点）**，
+`s2k_best` **raw 0.6518 / rt 0.8440（差 19.2 点）**。
+**两个口径都不算错，但一个数字必须和它被测量时的口径绑定。**
+
+**坑五：`labels_extj.jsonl` 未打乱，训练器只评前 200 行，而这个子集比全集难 6～10 点。**
+
+`ho_ds = GlyphDS(hold_rows[:eval_samples], ...)`，`hold_rows` 直接按文件顺序取，没有 shuffle。
+
+| 模型 | 前 200 行 | 全集 4,405 | 偏差 |
+| ---- | --------- | ---------- | ---- |
+| `s1_best` rt | 0.6050 | 0.7106 | **−10.6** |
+| `s1_best` raw | 0.4950 | 0.5557 | −6.1 |
+| `s2k_best` rt | 0.7950 | 0.8440 | −4.9 |
+| `s2k_best` raw | 0.6600 | 0.6518 | **+0.8** |
+
+偏差方向**不固定**，所以不能用「n=200 的 1σ≈3.5 点」来解释。
+**结论：训练日志里的 `EXT J` 只能当趋势用，任何对外数字都要在全集上重测。**
+
 
 ---
 
@@ -141,6 +187,19 @@ image (1×H×W)
 
 stage 越少，**token 越多而且越快**（少一整个 stage 和 merge）。
 代价是宽度不再倍增，所以要显式给 `enc_width`（见 5.4）。
+
+**窗口大小 `ws` 现在可配（`--enc-window`，默认 8），因为它决定感受野相对于字形的比例**
+`ws * patch_size / image_size`：64px 时 8 个 patch = 半个字，128px 时只有四分之一个字。
+同一个 `s1` 权重载入 128px / 1024 token 后 Ext J **top-1 与 beam-4 都是 0.0000**，
+把 memory 平均池化回 16×16 仍然是 0.0000（`temp/grid_diagnosis.py`，n=96），
+说明不是「token 数变了」，而是**编码器特征的感受野变了**。
+所以换分辨率必须同时考虑 `--enc-window`（窗口 ×2 ≈ 算力 ×4），不能只改图像尺寸。
+
+> 顺带查实一个静默失效：`encoder._attn_mask(8)` 返回值**全为 0**（实测 nonzero = 0），
+> 即 shift 窗口那半个 block 实际是**无掩码**的局部注意力，而不是 Swin 语义。
+> 这是本项目的第六个「参数被静默忽略」类缺陷。**本次不动它**：
+> 修正它会改变所有既有 checkpoint 的行为，而现状（更多跨窗口混合）对「整字需要全局整合」
+> 反而有利。要改就单独做对照实验。
 
 ### 4.3 解码器 `model/decoder.py`
 
@@ -292,50 +351,82 @@ python -m tools.train_gen \
 > 8 GB 卡上跑大图必须靠 `--accum` 而不是加大 batch。
 > 另外 beam 搜索评测本身要额外显存，`--batch-size` 要给评测留出 2 GB 以上余量。
 
+> **上表的 ms/样本是在 target 长度 48 下测的，而训练器把每条标签 padding 到
+> `--max-seq-len = 96`，平均 IDS 只有 ~14 个 token。**
+> 解码器在每个位置都要对整段 memory 做交叉注意，所以 1024 token 时
+> **约四分之三的 step 时间花在 pad 上**：实测 0.60 s/step。
+> `TrimCollate`（`tools/train_gen.py`）改成**只 padding 到本 batch 内最长的那条**，
+> 实测 **0.34 s/step（1.7×）**，epoch 从 ~59 min 降到 ~36 min。
+> 它不是近似：pad 永远在 `<EOS>` 之后、解码器是因果的、`pad_id` 又在 loss 里被忽略，
+> 所以每个真实位置的 logit 逐位不变（
+> `tests/test_gen_contract.py::test_trimmed_batch_leaves_real_logits_alone`）。
+> 结论：**本表数字偏乐观约 2×，报告 epoch 时间时应以 s2k 的实测为准。**
+
 ---
 
 ## 6. 效果
 
-### 6.1 同口径对照（同一评测循环、同一 n=200 Ext J、同一 beam=4）
+### 6.1 全集同口径对照（4,405 张 Ext J、beam 4、两种金标口径）
 
-| 模型 | memory token | 参数 | epoch | fit | in-domain | **EXT J** | beam-4 EXT J |
-| ---- | ------------ | ---- | ----- | --- | --------- | --------- | ------------ |
-| `night1` | 4 | 52.5M | 58 | 0.7650 | 0.6450 | **0.5800** | 0.7050 |
-| `s3` | 16 | 25.0M | 12 | 0.8200 | 0.6750 | **0.5900** | 0.7300 |
-| **`s1`** | **256** | **8.1M** | **4** | 0.8300 | 0.7850 | **0.6050** | **0.7900** |
+**这是本文唯一可用于对外引用的表。** 全部由同一个脚本
+`tools/eval_all.py` 在一次运行里算出：同一评测循环、同一 4,405 张图、同一 beam、
+同一 `same_glyph`；`raw` 与 `rt` 是同一批预测对两种金标串的判定（§2.4）。
+分辨率按各模型训练时的来：≤64px 的模型读 `data_codecharts`，128px 的读 `data_hi`。
 
-`s1` epoch 4 的完整指纹：
+| 模型 | token | 参数 | epoch | gly_raw | gly_rt | beam4_raw | beam4_rt | strict_raw |
+| ---- | ----- | ---- | ----- | ------- | ------ | --------- | -------- | ---------- |
+| `night1` | 4 | 52.5M | 58 | 0.6068 | 0.7743 | 0.6928 | 0.8908 | 0.3019 |
+| `s3` | 16 | 25.0M | 12 | 0.6041 | 0.7757 | 0.6981 | 0.8988 | 0.2999 |
+| `s1` | 256 | 8.1M | 4 | 0.5557 | 0.7106 | 0.6624 | 0.8490 | 0.2883 |
+| **`s2k`** | **1024** | **8.1M** | **26** | **0.6518** | **0.8440** | **0.7276** | **0.9446** | 0.3185 |
+
+读法：
+
+- **`s2k` 是唯一全面领先的模型**，比次优高 **+4.5（raw）/ +7.0（rt）** 个点，参数只有 `night1` 的 15%。
+- **`s1`（256 token，4 epoch）在全集上是最差的**，比 `night1`（58 epoch）低 **5.1（raw）/ 6.4（rt）** 点。
+  旧版本文第 1 条结论把它写成「4 个 epoch 超过 58 个 epoch」，
+  那是 `s1` 的 rt 口径 0.6050 去比 `night1` 的 raw 口径 0.5800，再叠加子集偏差，**已作废**（§2.4）。
+- token 4 → 16 几乎没有变化（0.6068 → 0.6041），**16 token 时代所谓的收益同样是度量假象**。
+- `beam4_rt 0.9446` 说明「正确答案已在候选里」的空间只剩 **10.1 点**（旧版本文引用的 18.5 点是混口径算出来的）。
+
+`s2k` epoch 26（best）的训练器指纹（n=200，训练器口径 = rt）：
 
 ```
-fit(train imgs) 0.8300 [strict 0.7850] n=200
-in-domain      0.7850 [strict 0.7450] n=200
-EXT J          0.6050 [strict 0.3700] n=200
-token-exact    fit 0.7850 | in-domain 0.7450 | EXT J 0.3700
-beam-4 命中     fit 0.9450 | in-domain 0.9100 | EXT J 0.7900
-teacher-forced whole-seq 0.7000, token 0.9716 | free-running 0.7850
-encoder spread 0.0796
+fit(train imgs) 0.9850 [strict 0.9700] n=200
+in-domain      0.9150 [strict 0.9000] n=200
+EXT J          0.7950 [strict 0.4900] n=200
+token-exact    fit 0.9700 | in-domain 0.9000 | EXT J 0.4900
+beam-4 命中     fit 1.0000 | in-domain 0.9850 | EXT J 0.8800
+teacher-forced whole-seq 0.9350, token 0.9942 | free-running 0.9450
+encoder spread 0.0485
 ```
-
-全量集上的参考数字：`night1_best.pt` 在 4,405 张 Ext J 上 glyph-equiv **0.6120**；
-`s3_best.pt` 在 400 张上 0.5550（旧文法）/ 0.5375（新文法）。
 
 ### 6.2 学习曲线
 
-`EXT J glyph-equiv`（n=200）：
+训练器口径（= `gly_rt`，n=200，未打乱 head 子集，**只用于看趋势**）：
 
-| epoch | night1（4 tok） | s3（16 tok） | s1（256 tok） |
-| ----- | --------------- | ------------ | ------------- |
-| 2 | — | 0.2900 | 0.4500 |
-| 4 | — | 0.4700 | **0.6050** |
-| 6 | — | 0.5200 | — |
-| 8 | — | 0.5500 | — |
-| 12 | — | 0.5900 | — |
-| 58 | 0.5800 | — | — |
+| epoch | `s1`（256 tok，64px） | `s2k`（1024 tok，128px） |
+| ----- | --------------------- | ------------------------ |
+| 2 | 0.4500 | 0.4500 |
+| 3 | — | 0.5800 |
+| 4 | **0.6050**（该 run 的终点） | 0.5750 |
+| 5 | — | 0.6350 |
+| 6 | — | 0.6750 |
+| 9 | — | 0.7100 |
+| 12 | — | 0.7800 |
+| 19 | — | 0.7900 |
+| 26 | — | **0.7950** |
+| 28 | — | 0.7750 |
 
-结论很干净：**token 数每翻 4 倍，「到同一点」的 epoch 数就砍一个数量级。**
-反过来看，58 个 epoch 的 4-token 模型（0.5800）还不如 4 个 epoch 的 256-token 模型。
-这解释了 `HISTORY.md` 5.8 里那一整排「改 loss / 改解码 / 加噪声 / 换 beam」为什么全部无效：
-它们都在修一个本来不缺的部分。
+两个 run 在 epoch 2 **完全同分（0.4500）**，之后 `s2k` 缓慢拉开。
+所以把 token 从 256 加到 1024 **没有换来更快的收敛**（到 0.6050 用了 5 个 epoch，`s1` 用 4 个），
+换来的是**高 19 点的上限**。这与旧版本文「token 数每翻 4 倍就把 epoch 砍一个数量级」的读法相反，
+后面那句「58 个 epoch 的 4-token 模型不如 4 个 epoch 的 256-token 模型」也因此作废。
+
+epoch 26 之后开始回落（0.7950 → 0.7800 → 0.7750），而 `fit` 仍在上升（0.9750 → 0.9850），
+是**过拟合 Ext J 的迹象**：`in-domain` 同期从 0.9150 升到 0.9450。
+`--epochs 28` 恰好停在拐点之后，若继续跑应加早停或 dropout。
+
 
 ### 6.3 等价类与 loss 设计
 
@@ -367,8 +458,10 @@ encoder spread 0.0796
 | 无文法约束解码 | 0.1425 | 文法约束 0.5675 |
 
 > 注意：这些结论是在「4 个 memory token」的模型上得到的。换编码器后
-> 其中一部分（尤其是 beam 重排类）值得在 256-token 模型上重新测一次，
-> 因为当前 `beam-4 0.7900` 与 `top-1 0.6050` 之间有 **+18.5 点的空档**。
+> 其中一部分（尤其是 beam 重排类）值得在 1024-token 模型上重新测一次，
+> 但期望值要按**修正后**的空档算：`beam4_rt 0.9446` 与 `gly_rt 0.8440` 之间只有
+> **+10.1 点**（全集口径），不是旧版本文写的 18.5 点（那是混口径的产物，见 §2.4）。
+> 所以重排实验的优先级低于 §9.3 的第 2、3 条。
 
 ---
 
@@ -384,26 +477,37 @@ encoder spread 0.0796
 | 6 | `--enc-depth` 被静默忽略 | 所有深度对照实验是同模型自比 | 打印 `enc_depths` |
 | 7 | `--patch-size` 声明默认 8、实际按 4 跑 | 参数一旦真传下去会静默改架构 | 改为 4 并真正传递 |
 | 8 | `--enc-stages` 无对应 `enc_width`，去金字塔即砍 80% 参数 | 分辨率与容量混淆 | 新增 `--enc-width` |
+| 9 | `_attn_mask(ws)` 返回全零（shift 窗口那半个 block 实际无掩码） | 与 Swin 语义不符；**本次不改**，改会动所有既有 checkpoint，且现状对整字全局整合有利 | `torch.unique(_attn_mask(8))` = `[0.]` |
+| 10 | 训练器评 Ext J 用 `hold_rows[:200]`（未 shuffle） | 子集比全集难 6～10 点，方向不定 | §2.4 表 |
+| 11 | 训练器金标是 `decode(encode(label))`，`eval_gen` 用原始 label | 同权重同图差最多 19 点 | `temp/metric_gap.py` |
+| 12 | 标签统一 padding 到 96，平均 IDS 仅 ~14 token | 1024 token 时 ~75% 的 step 花在 pad 上 | `TrimCollate`，0.60 → 0.34 s/step |
 
 另外两个工具级问题：`tools/eval_gen.py` 不读 checkpoint 的 `enc_stages`（导致 `s3_best.pt` 根本加载不了），
 `tools/check_grammar_reach.py` 的 `reachable()` 把 `<EOS>` 喂给 `advance()`（导致报告「全部标签不可达」）。
 两者都已修。
+
+第 10、11 条**尚未修**，只在文档里记录了口径；修它们会改变所有历史数字的读法，
+应与 §9.3 第 1 条（把 `tools/eval_all.py` 定为准评测）一起做。
 
 ---
 
 ## 8. 复现与验证
 
 ```powershell
-# 全部测试（175 passed, 11 skipped）
+# 全部测试（179 passed, 11 skipped）
 .venv\Scripts\python.exe -m pytest tests -q
 
 # 只用项目虚拟环境，系统 python 没有 torchvision
 .venv\Scripts\python.exe -m ruff check model\ tools\
 
-# 单独评测一个 checkpoint（必须给 --vocab）
+# 【推荐】全集同口径评测：一次算出 raw 与 rt、top-1 与 beam-4
+$env:PYTHONPATH = "D:\Github\ocr"
+.venv\Scripts\python.exe -m tools.eval_all --models s2k_best
+
+# 单独评测一个 checkpoint（必须给 --vocab；注意它报的是 raw 口径、且默认只取前 N 张）
 .venv\Scripts\python.exe -m tools.eval_gen `
-  --checkpoint temp/gen/s1_best.pt --vocab temp/gen/s1_vocab.txt `
-  --splits extj --max-samples 400 --beam 4 --batch-size 32
+  --checkpoint temp/gen/s2k_best.pt --vocab temp/gen/s1_vocab.txt `
+  --data-root data_hi --splits extj --max-samples 4405 --beam 4 --batch-size 32
 
 # 检查文法可达性（任何金标都必须被接受）
 .venv\Scripts\python.exe -m tools.check_grammar_reach
@@ -424,32 +528,99 @@ UNK 不可能性、缓存部分批次拒绝、编码器塌缩检测）、
 
 ## 9. 当前状态与下一步
 
-### 9.1 正在跑（截至本文写作）
+### 9.1 已完成：`s2k`，1024 token（2026-10-27 09:05 结束）
 
-| 阶段 | 配置 | 目的 | 窗口 |
+```
+data_hi / 128px / patch 4 / 1 stage / depths (6,) / width 256 / enc-window 8
+decoder 3 × 256, 8 heads / ce / canon-labels / seed 11
+batch 40 × accum 2 (有效 80) / lr 4e-4 / eval 每 epoch, n=200, beam 4
+--epochs 28 --deadline 2026-10-27T09:00:00
+```
+
+**结果：epoch 26 最优，全集 Ext J `gly_raw 0.6518` / `gly_rt 0.8440`，beam-4 `0.7276` / `0.9446`
+（§6.1），是目前最好的模型。** 跑到 `--epochs 28` 自然结束（不是 deadline 截断），
+epoch 26 之后已见过拟合迹象（§6.2）。
+
+两段脚本，第二段在 epoch 2 之后加了 `TrimCollate` 提速（见 5.6）：
+
+| 阶段 | 脚本 | 日志 | 结果 |
 | ---- | ---- | ---- | ---- |
-| A | `s1` 续训，256 token | 探 256 token 的上限 | 至 18:00 |
-| B | 1024 token（128px, patch 4, `(6,)` w256, B=40 × accum 2） | 下一个 4 倍 | 18:00 → 次日 09:00 |
+| 1（epoch 1-2） | [`../tools/run_s2k.ps1`](../tools/run_s2k.ps1) | `temp/gen/s2k.log` | e1 Ext J 0.1750 / beam 0.2500；e2 **0.4500 / 0.6050** |
+| 2（epoch 3-28） | [`../tools/run_s2k2.ps1`](../tools/run_s2k2.ps1) | `temp/gen/s2k2.log` | 从 `s2k_last.pt` 续训，36 min/epoch |
+| 复核 | `tools/eval_all.py` | `temp/gen/full_eval_refs.log`、`full_eval_base.log` | 全集四模型同口径，§6.1 |
 
-串联脚本 [`../tools/run_night2.ps1`](../tools/run_night2.ps1)，日志
-`temp/gen/chain.log` / `s1b.log` / `s2k.log`。
+**token 翻 4 倍换来的是上限，不是速度。** `s2k` 与 `s1` 在 epoch 2 完全同分（0.4500），
+`0.6050` 这个点 `s1` 用 4 个 epoch、`s2k` 用 5 个；但上限从 0.6050 抬到 0.7950（训练器口径）。
+每个 epoch 还贵 5 倍（36 min vs 10.6 min）。
 
 选 128px 而不是 64px+patch2：同样 1024 个 token、同样的模型算力，
 但每个 patch 内有 4 倍像素，信息严格更多；`data_hi` 已有 384px 渲染，无需重做数据。
+**代价是这个改动同时换了两个变量**（token 数与每 patch 像素数），本次无法分离（§9.4）。
 
-### 9.2 下一步优先级
+**token 数的上限是被显存卡住的，不是被想法卡住的**（本机实测，`8.63 ms/样本` 起）：
 
-1. **1024 token 的结果**。若继续涨，就继续翻倍（`--enc-stages 1` + 更大图 / 更小 patch）。
-2. **把 beam 里的 18.5 点拿回来**。`beam-4 0.7900` vs `top-1 0.6050`，
-   说明近两成的 Ext J 正确答案已经在候选里、只是排序错了。
-   这是当前最大的一块「免费」空间，且与 token 数正交。
-   仓库里已有 `tools/train_verifier.py`、`tools/eval_ensemble.py`、`tools/refine_decode.py`
-   的骨架，值得在 256-token 模型上重做一次重排实验——`HISTORY.md` 5.11 里那张
-   「不要重复」表是在 4-token 模型上得出的，判别力不足的结论不能直接外推。
-3. **数据侧**：同分布已接近饱和（`fit 0.83`，`beam-4 fit 0.945`），
+| 配置 | token | ms/样本 | 显存峰值 | epoch |
+| ---- | ----- | ------- | -------- | ----- |
+| 128px p4 B=40 | 1024 | 8.63 | 5710 MiB | ~37 min |
+| 128px p4 B=48 | 1024 | 10.06 | 6828 MiB | 给 beam 评测留不下余量 |
+| 160px p4 B=32 | 1600 | 20.47 | 7051 MiB | 已开始吃余量 |
+| 192px p4 B=24 | 2304 | 72.92 | 7571 MiB | 掉进共享显存（5.4×） |
+| 192px p4 B=32 | 2304 | 157.78 | 10056 MiB | 超过物理显存 |
+
+所以「继续每步翻 4 倍」在本机到 1024 就停了；再往上要么换卡，要么把 `--accum` 用到极端。
+
+### 9.2 本次两次前置核查（新增）
+
+**(a) 划分无泄漏（2026-10-26 复核，`train_gen.py:836` 的过滤 + seed 11 的 shuffle）。**
+
+| 量 | 值 |
+| -- | -- |
+| rows | train 255,271 / val 7,895 / extj 4,405 |
+| 不同字 | train 96,477 / val 7,555 / extj 4,298 |
+| train∩extj 字 | **0** |
+| val∩extj 字 | **0** |
+| train∩extj 图片文件 | **0** |
+| 出现在任何训练标签串里的 Ext J 码位 | **0** |
+| 训练集覆盖的 Unicode 区块 | 基本区 + Ext A/B/C/D/E/F/G/H/I |
+| 词表来源 | 仅 `train_rows`（`train_gen.py:865`），235 token |
+
+注意 `train∩val 字 = 6311`：`in-domain` 衡量的是**已见字的未见图**，不是未见字。
+
+**(b) 跨网格权重复用：可以载入，但零样本完全不可用。**
+
+没有任何参数依赖 memory token 网格，所以 `s1`（64px / 256 token）的权重
+以 `strict=True` 载入 128px / 1024 token 模型时 **missing 0 / unexpected 0**。
+但同一份权重在 96 张 Ext J 上 **top-1 与 beam-4 都是 0.0000**。
+进一步把 1024 个 memory token 平均池化回 16×16（与 64px 模型相同的物理覆盖）后
+**仍然是 0.0000**，所以原因既不是 token 数、也不是解码器的索引方式，
+而是**编码器特征的感受野变了**（窗口 8 个 patch：64px 覆盖半个字，128px 只覆盖四分之一个字）。
+结论：更高分辨率只能重新训练；而且下次换分辨率必须同时调 `--enc-window`（见 4.2）。
+
+为此新增 `--init-from`（只载权重、不载优化器/scheduler/step/epoch），
+由 `tools/train_gen.py:load_weights_into` 实现，架构不匹配时**报错而不是静默随机初始化**；
+`tests/test_gen_contract.py` 覆盖「64 token 权重载入 256 token 模型逐位相等」
+与「架构不符必须抛错」两条。
+
+### 9.3 下一步优先级
+
+1. **先把度量固定下来，再谈模型。** 所有对外数字走 `tools/eval_all.py`
+   （全集 4,405、beam 4、同时出 raw 与 rt）。训练日志的 `EXT J` 只当趋势。
+   该工具已就位，并有测试锁住「两种金标确实不同」这个前提
+   （`tests/test_gen_contract.py::test_two_reference_strings_really_do_disagree`）。
+2. **分离「token 数」与「每 patch 像素数」。** `s2k` 相对 `s1` 同时改了
+   图像 64→128px 和 token 256→1024，收益无法归因。最小成本的拆分是
+   `64px + patch 2`（同样是 1024 token、像素不变），一个 36 min/epoch × 10 epoch ≈ 6 h 的 run
+   就能给出答案。若 `64px+p2` 也到 0.79，杠杆是 token 数；若停在 0.6 附近，杠杆是像素。
+3. **`--enc-window 16` 对照。** 128px 下窗口 8 只覆盖四分之一个字（§4.2），
+   而字形需要全局结构。这一个参数改动同时是「感受野」实验，也是 §9.2(b) 里
+   跨分辨率不可迁移问题的直接检验。注意窗口 ×2 ≈ 算力 ×4，可能需要降 batch。
+4. **见过拟合拐点。** epoch 26 之后 Ext J 回落而 `fit` 仍升（§6.2）。
+   下一步训练应加早停（按全集 rt 判定）与更强的数据增广，而不是简单加 epoch。
+5. **排序空间只剩 10.1 点**（`beam4_rt 0.9446` vs `gly_rt 0.8440`）。
+   旧版本文里的 18.5 点是混口径算出来的，重排实验的期望收益要按 10.1 点重新评估，
+   优先级低于第 2、3 条。
+6. **数据侧**：同分布已接近饱和（`fit 0.9850`，`beam-4 fit 1.0000`），
    所以新增数据只有带来**新字符/新风格**才有价值。`data_fonts` 的 `images` 目录是空的，不可用。
-4. **对 1.0 的判断**：Ext J 目前 0.6050，且曲线还有斜率。
-   从 token 数这个杠杆的回报看，先把表征推到够用，再解决排序，是唯一有希望的顺序。
 
 ---
 
@@ -460,7 +631,12 @@ UNK 不可能性、缓存部分批次拒绝、编码器塌缩检测）、
 | 往返率 0.7675 | `tools/target_set.py` 的 `token_roundtrip`，307/400 |
 | 文法可达性 95→1 / 1→0 | 逐条过 `IdsGrammar.advance` + `complete` |
 | 文法收益 0.5675 vs 0.1425 | `s3_best.pt`，400 张 Ext J |
-| token 数对照表 | `tools/train_gen.py` 同一评测循环，n=200 |
-| ms/样本与显存峰值 | `torch.cuda.max_memory_allocated()`，batch 扫描 |
+| **§6.1 全集四模型对照** | `tools/eval_all.py`，4405 张、beam 4；日志 `temp/gen/full_eval_refs.log` / `full_eval_base.log` |
+| **raw / rt 口径差（同批预测）** | `temp/metric_gap.py`，`s2k_best` 前 200 张 |
+| **head-200 子集偏差** | 同上脚本 vs 全集；表见 §2.4 |
+| ms/样本与显存峰值 | `temp/probe_tokens.py`（`torch.cuda.max_memory_allocated()`）+ `temp/bench_ds.py` |
+| 跨分辨率零样本 0.0000 | `temp/grid_diagnosis.py`，96 张 Ext J，raw 与池化后各一次 |
+| `s2k` 全部曲线 | `temp/gen/s2k.log`（e1-e2）、`temp/gen/s2k2.log`（e3-e28） |
 | 58 epoch 曲线 | `temp/gen/night1b.log` |
 | 标签数 / 词表大小 | 训练启动打印 |
+| 划分无泄漏 | `train_gen.py:836` 的过滤 + `seed 11` shuffle 复算（§9.2a） |

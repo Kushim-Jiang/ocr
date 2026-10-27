@@ -32,6 +32,7 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
+from torch.utils.data._utils.collate import default_collate
 from torchvision import transforms
 from PIL import Image
 
@@ -47,6 +48,32 @@ EXTJ = (0x323B0, 0x3347F)
 
 def is_extj(ch: str) -> bool:
     return bool(ch) and EXTJ[0] <= ord(ch[0]) <= EXTJ[1]
+
+
+def load_weights_into(model, path: str, device) -> int:
+    """Load parameters (not training state) from ``path`` into ``model``.
+
+    Every encoder and decoder parameter is independent of the image size: the
+    patch convolution, the window attention and its relative-position bias, and
+    the decoder all have fixed shapes, so a checkpoint trained at 256 memory
+    tokens loads unchanged into a 1024-token model.  That is what makes a warm
+    start at a higher resolution possible, and it is why ``--resume`` is the
+    wrong tool: resuming also restores the optimiser, scheduler, step and epoch
+    of the *old* run.
+
+    Returns the number of tensors copied.  Raises when the checkpoint belongs to
+    a different architecture instead of silently leaving layers at their random
+    initialisation.
+    """
+    ck = torch.load(path, map_location=device, weights_only=False)
+    state = ck.get("model_state_dict", ck)
+    missing, unexpected = model.load_state_dict(state, strict=False)
+    if missing or unexpected:
+        raise RuntimeError(
+            f"{path} does not match this architecture: "
+            f"missing {sorted(missing)} unexpected {sorted(unexpected)}"
+        )
+    return len(state)
 
 
 def _trim_pad(ids: list[int], pad_id: int) -> list[int]:
@@ -173,6 +200,32 @@ class TargetPool:
     def get(self, i: int, j: int):
         t = self.token[i][j]
         return t, len(t)
+
+
+class TrimCollate:
+    """Pad targets only to the longest sequence *in this batch*.
+
+    ``IDSTokenizer.encode`` pads every label to ``--max-seq-len`` (96) so that a
+    default collate can stack them, but the mean IDS is about 14 tokens.  The
+    decoder cross-attends to every memory token at every position, so a fixed 96
+    makes it cross-attend 95 times when it needs about 14: with 1024 memory
+    tokens that was ~75% of the step time.
+
+    This is not an approximation.  Pads always follow ``<EOS>`` and the decoder
+    is causal, so no real position can attend to one, and ``pad_id`` is ignored
+    by the loss.  Trimming therefore leaves every real logit unchanged -- there
+    is a test for exactly that (``test_trimmed_batch_leaves_real_logits_alone``).
+
+    A class rather than a closure because DataLoader workers on Windows spawn and
+    have to pickle it.
+    """
+
+    def __init__(self, pad_id: int):
+        self.pad_id = pad_id
+
+    def __call__(self, batch: list[dict]) -> dict:
+        longest = max([int((item["tokens"] != self.pad_id).sum()) for item in batch] + [1])
+        return default_collate([{**item, "tokens": item["tokens"][:longest]} for item in batch])
 
 
 class GlyphDS(Dataset):
@@ -739,6 +792,12 @@ def main() -> None:
                     help="Swin base width. With --enc-stages 1 there are no patch merges, so this "
                          "IS the width of every memory token; the hard-coded 128 was too narrow "
                          "once the pyramid that used to widen to 512/1024 was removed")
+    ap.add_argument("--enc-window", type=int, default=8,
+                    help="Swin attention window, in patches. The receptive field relative to the "
+                         "glyph is enc_window*patch_size/image_size, so the default 8 covers half "
+                         "the image at 64 px but a quarter of it at 128 px; scale it with the image "
+                         "size to keep the two regimes comparable (attention cost is quadratic in "
+                         "this number)")
     ap.add_argument("--patch-size", type=int, default=4,
                     help="encoder patch size; 4 at 64 px gives a 16x16 initial grid")
     ap.add_argument("--accum", type=int, default=1,
@@ -815,6 +874,11 @@ def main() -> None:
     ap.add_argument("--corrupt", type=float, default=0.25,
                     help="--task correct: fraction of tokens replaced in the input")
     ap.add_argument("--resume", default="")
+    ap.add_argument("--init-from", default="",
+                    help="load weights only and start a fresh run (fresh optimiser, scheduler, "
+                         "step and epoch). Use this to warm-start a higher-resolution model: no "
+                         "parameter depends on the memory-token grid, so a 256-token checkpoint "
+                         "loads straight into a 1024-token model")
     ap.add_argument("--vocab", default="",
                     help="use this vocabulary file instead of rebuilding it from the training labels. "
                          "Required when resuming with --max-train, because a subset yields a smaller "
@@ -905,9 +969,10 @@ def main() -> None:
     else:
         pool = None
 
+    collate = TrimCollate(tok.pad_id)
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True,
                               num_workers=args.workers, drop_last=True, pin_memory=True,
-                              persistent_workers=args.workers > 0)
+                              persistent_workers=args.workers > 0, collate_fn=collate)
     # Once the margin loss is active its candidates come from the cache, which
     # only covers a prefix of the training rows.  Without this the other ~98% of
     # batches would miss the cache and fall back to decoding every step, which is
@@ -920,14 +985,18 @@ def main() -> None:
             stage2_loader = DataLoader(
                 ds_s2, batch_size=args.batch_size, shuffle=True, num_workers=args.workers,
                 drop_last=True, pin_memory=True, persistent_workers=args.workers > 0,
+                collate_fn=collate,
             )
             print(
                 f"stage-2 subset: {len(rows_s2)} rows, {len(stage2_loader)} batches per pass",
                 flush=True,
             )
-    va_loader = DataLoader(va_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
-    tr_loader = DataLoader(tr_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
-    ho_loader = DataLoader(ho_ds, batch_size=max(8, args.batch_size // 2), shuffle=False, num_workers=2)
+    va_loader = DataLoader(va_ds, batch_size=max(8, args.batch_size // 2), shuffle=False,
+                           num_workers=2, collate_fn=collate)
+    tr_loader = DataLoader(tr_ds, batch_size=max(8, args.batch_size // 2), shuffle=False,
+                           num_workers=2, collate_fn=collate)
+    ho_loader = DataLoader(ho_ds, batch_size=max(8, args.batch_size // 2), shuffle=False,
+                           num_workers=2, collate_fn=collate)
 
     enc_depths = None
     if args.enc_depths:
@@ -948,10 +1017,19 @@ def main() -> None:
         num_heads=args.num_heads,
         max_seq_len=args.max_seq_len,
         dropout=args.dropout,
+        enc_window=args.enc_window,
     ).to(device)
     # Record the resolved architecture so a checkpoint always rebuilds as itself.
     args.enc_depths = list(model.enc_depths)
-    print(f"params {sum(p.numel() for p in model.parameters()):,}  enc_depths {model.enc_depths}")
+    print(f"params {sum(p.numel() for p in model.parameters()):,}  enc_depths {model.enc_depths}"
+          f"  enc_window {args.enc_window}")
+
+    if args.init_from:
+        if args.resume:
+            raise SystemExit("--init-from and --resume are exclusive: --resume already restores weights")
+        n = load_weights_into(model, args.init_from, device)
+        print(f"initialised {n} tensors from {args.init_from}; optimiser/scheduler/epoch are fresh",
+              flush=True)
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     total_steps = args.epochs * len(train_loader)

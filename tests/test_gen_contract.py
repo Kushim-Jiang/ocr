@@ -22,6 +22,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -522,3 +523,176 @@ def test_teacher_forced_acc_is_one_when_logits_are_perfect():
 
     acc, tok_acc = _teacher_forced_seq_acc(_Perfect(), loader, _Tok(), "cpu", limit=1)
     assert 0.0 <= acc <= 1.0 and 0.0 <= tok_acc <= 1.0
+
+
+def test_trimmed_batch_leaves_real_logits_alone():
+    """Padding to the batch's longest sequence must not change any real logit.
+
+    Every label is encoded to ``--max-seq-len``, but the mean IDS is about 14
+    tokens while the decoder cross-attends to the whole memory at every position,
+    so at 1024 memory tokens most of a step was spent on pads.  The trim is safe
+    only because pads follow ``<EOS>`` behind a causal mask and ``pad_id`` is
+    ignored by the loss; if either of those changed this test would fail.
+    """
+    from tools.train_gen import TrimCollate
+
+    torch.manual_seed(0)
+    model = _tiny_model(vocab=32, seq=24)
+    real = [0, 5, 7, 9, 1]  # BOS ... EOS
+    padded = torch.full((2, 24), 2)
+    padded[0, : len(real)] = torch.tensor(real)
+    padded[1, : len(real)] = torch.tensor(real)
+
+    batch = [{"tokens": padded[i].clone(), "ids": "", "file": "", "index": i} for i in range(2)]
+    trimmed = TrimCollate(2)(batch)
+    assert trimmed["tokens"].shape == (2, len(real))
+
+    imgs = torch.randn(2, 1, 32, 32)
+    with torch.no_grad():
+        full = model(imgs, padded[:, :-1])
+        cut = model(imgs, trimmed["tokens"][:, :-1])
+    assert torch.allclose(full[:, : len(real) - 1], cut, atol=1e-5)
+
+
+# --- 10. warm starts across resolutions -------------------------------------
+def test_two_reference_strings_really_do_disagree():
+    """Guard on the metric trap that produced a wrong "best model" conclusion.
+
+    ``train_gen.eval_split`` scores against ``decode(encode(label))``; ``eval_all``
+    and ``eval_gen`` score against the stored label.  These are different
+    references whenever the tokenizer round trip is lossy, which is 23% of labels,
+    and on the same predictions the two numbers differ by up to 19 points.  If a
+    future change makes the round trip lossless this test fails -- which is fine,
+    but then the ``_rt`` column of docs/2026-10-26-training-report.md section 6.1
+    must be recomputed rather than trusted.
+    """
+    from model.tokenizer import IDSTokenizer
+    from tools.target_set import same_glyph
+
+    vocab = Path(__file__).resolve().parent.parent / "temp" / "gen" / "s1_vocab.txt"
+    if not vocab.exists():
+        pytest.skip("run vocabulary not present")
+    tok = IDSTokenizer.load_vocab(vocab)
+
+    # A stroke chain is the case the tokenizer cannot undo: it resolves to
+    # primitives and decode only re-joins them.
+    gold = "#(-丿𠃌)"
+    rt = tok.decode(tok.encode(gold, max_len=96), strip_special=True)
+    assert rt != gold, "the round trip is expected to be lossy here"
+    # The two references therefore judge the same prediction differently.
+    assert same_glyph(rt, rt)
+    assert not same_glyph(rt, gold)
+
+
+def _single_stage_model(img: int) -> IDSOCRModel:
+    torch.manual_seed(0)
+    return IDSOCRModel(
+        vocab_size=32,
+        bos_id=0,
+        eos_id=1,
+        pad_id=2,
+        img_size=img,
+        patch_size=4,
+        embed_dim=32,
+        enc_width=32,
+        enc_depths=(1,),
+        enc_stages=1,
+        dec_depth=1,
+        num_heads=4,
+        max_seq_len=12,
+        dropout=0.0,
+    ).eval()
+
+
+def test_weights_transfer_across_memory_token_counts(tmp_path):
+    """A 64-token checkpoint must load into a 256-token model unchanged.
+
+    The memory-token count is set by image size and patch size and nothing else,
+    and no parameter is shaped by that grid, so a checkpoint can be warm-started
+    at a higher resolution.  ``--init-from`` depends on this; if the contract
+    breaks, the run would silently start from random weights.
+    """
+    from tools.train_gen import load_weights_into
+
+    small = _single_stage_model(32)  # 8x8   =  64 memory tokens
+    big = _single_stage_model(64)  # 16x16 = 256 memory tokens
+    path = tmp_path / "small.pt"
+    torch.save({"model_state_dict": small.state_dict(), "args": {"image_size": 32}}, path)
+
+    n = load_weights_into(big, str(path), "cpu")
+    assert n == len(small.state_dict())
+    for key, value in small.state_dict().items():
+        assert torch.equal(value, big.state_dict()[key]), key
+
+
+def test_init_from_rejects_a_different_architecture(tmp_path):
+    """A mismatched checkpoint must fail loudly instead of leaving layers random."""
+    from tools.train_gen import load_weights_into
+
+    path = tmp_path / "small.pt"
+    torch.save({"model_state_dict": _single_stage_model(32).state_dict()}, path)
+
+    deeper = IDSOCRModel(
+        vocab_size=32,
+        bos_id=0,
+        eos_id=1,
+        pad_id=2,
+        img_size=32,
+        patch_size=4,
+        embed_dim=32,
+        enc_width=32,
+        enc_depths=(2,),
+        enc_stages=1,
+        dec_depth=1,
+        num_heads=4,
+        max_seq_len=12,
+        dropout=0.0,
+    )
+    with pytest.raises(RuntimeError, match="does not match this architecture"):
+        load_weights_into(deeper, str(path), "cpu")
+
+
+def test_enc_window_survives_a_checkpoint_round_trip():
+    """``--enc-window`` must reach the encoder *and* come back from the checkpoint.
+
+    The receptive field relative to the glyph is ``enc_window * patch_size /
+    image_size``, so this knob has to be scaled with the image size; if it were
+    accepted and dropped, every "wider window" experiment would silently be the
+    same model, which is exactly the failure mode this project has hit six times.
+    """
+    from model.model import model_kwargs_from_checkpoint
+
+    def build(window: int) -> IDSOCRModel:
+        return IDSOCRModel(
+            vocab_size=32,
+            bos_id=0,
+            eos_id=1,
+            pad_id=2,
+            img_size=64,
+            patch_size=4,
+            embed_dim=32,
+            enc_width=32,
+            enc_depths=(1,),
+            enc_stages=1,
+            dec_depth=1,
+            num_heads=4,
+            max_seq_len=12,
+            dropout=0.0,
+            enc_window=window,
+        )
+
+    narrow, wide = build(4), build(8)
+    assert narrow.encoder.stages[0][0].attn.ws == 4
+    assert wide.encoder.stages[0][0].attn.ws == 8
+    # Only the relative-position bias is window-shaped, and it must actually differ.
+    assert wide.state_dict()["encoder.stages.0.0.attn.rp"].shape != narrow.state_dict()[
+        "encoder.stages.0.0.attn.rp"
+    ].shape
+
+    ck = {"args": {"image_size": 64, "patch_size": 4, "embed_dim": 32, "enc_width": 32,
+                   "enc_depths": [1], "enc_stages": 1, "dec_depth": 1, "num_heads": 4,
+                   "max_seq_len": 12, "enc_window": 8}}
+    rebuilt = IDSOCRModel(vocab_size=32, bos_id=0, eos_id=1, pad_id=2, **model_kwargs_from_checkpoint(ck))
+    assert rebuilt.encoder.stages[0][0].attn.ws == 8
+    for key, value in wide.state_dict().items():
+        assert rebuilt.state_dict()[key].shape == value.shape, key
