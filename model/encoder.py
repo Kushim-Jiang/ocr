@@ -137,6 +137,16 @@ class SwinEncoder(nn.Module):
     ``depths`` holds the block count per stage and ``nhead`` the head count; both
     are sliced to ``stages``.  Note the two are index-aligned, so shortening one
     without the other silently pairs blocks with the wrong head count.
+
+    ``pos_embed`` adds an absolute 2-D positional vector to every output token.
+    Without it the encoder is *position-invariant as a multiset*: the patch
+    projection is a non-overlapping convolution, the only other positional signal
+    is a within-window relative bias, and the decoder's cross-attention has no
+    positional term.  Measured on the 1024-token model, ink placed at patch (2,2)
+    and at patch (24,24) produced bit-identical memory multisets (max gap 0.0) and
+    therefore the same IDS -- the model could not see where a stroke was, only
+    which local textures existed.  The flag is opt-in so checkpoints written
+    before it still rebuild.
     """
 
     DEFAULT_DEPTHS: tuple[int, ...] = (2, 2, 6, 2)
@@ -153,6 +163,7 @@ class SwinEncoder(nn.Module):
         drop=0.0,
         out_dim=256,
         stages: int | None = None,
+        pos_embed: bool = False,
     ):
         super().__init__()
         if stages is not None:
@@ -178,6 +189,14 @@ class SwinEncoder(nn.Module):
             H //= 2
         self.norm = nn.LayerNorm(dim)
         self.proj = nn.Linear(dim, out_dim)
+        # Output grid side: halved once per patch merge, i.e. once per stage
+        # except the last.  Computed separately because the loop's ``H //= 2``
+        # above also runs after the final stage (harmless there, wrong here).
+        grid = img_size // patch_size // (2 ** (len(self.depths) - 1))
+        self.out_grid: tuple[int, int] = (grid, grid)
+        self.pos = (
+            nn.Parameter(torch.zeros(1, grid * grid, out_dim)) if pos_embed else None
+        )
         self._init_weights()
 
     def _init_weights(self):
@@ -195,4 +214,7 @@ class SwinEncoder(nn.Module):
                 x = self.merges[i](x)
         x = self.norm(x)
         B, H, W, D = x.shape
-        return self.proj(x.view(B, H * W, D))
+        out = self.proj(x.view(B, H * W, D))
+        if self.pos is not None:
+            out = out + self.pos[:, : out.shape[1]]
+        return out

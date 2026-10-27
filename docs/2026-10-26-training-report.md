@@ -36,8 +36,15 @@
    **金标往返 vs 原始**相差最多 15 点（§2.4）、**未打乱 head-200 子集**偏难 6～10 点（§2.4）。
    任何实验必须同口径成对报 `gly_raw` / `gly_rt`，并在全集上复核。
 
-5. **新增代码必须有测试**。本线程修掉的 9 个缺陷里有 6 个是「参数被静默忽略」类，
+5. **新增代码必须有测试**。本线程修掉的 12 个缺陷里有 6 个是「参数被静默忽略」类，
    行为正确但数值完全不动，只有测试或打印指纹才能发现。
+
+6. **2026-10-27 新查实一个架构级缺陷：编码器完全没有绝对位置信息。**
+   在 `--enc-pos` 之前，`s2k` 的 memory 是**一个 multiset**——反转或随机置换 1024 个
+   token，logits 逐位不变；把同一个方块画在 patch (0,0) 和 (24,24)，memory 逐位相同、
+   输出同一个 IDS。**两张只有墨迹位置不同的图，对这个模型是同一个输入**，
+   而这恰好是 ⿰ 与 ⿱ 的差别。修复是一个 262k 参数的绝对 2D 位置向量
+   （§4.6），默认关闭以兼容旧 checkpoint。这是目前优先级最高的一处改动。
 
 ---
 
@@ -175,6 +182,7 @@ image (1×H×W)
 - `stages` 个 Swin stage，每 stage `depths[i]` 个 block，窗口 `ws=8`，奇偶 block 交替 shift
 - 非末 stage 后接 `PatchMerge`（宽 ×2，空间 ÷2）
 - 末尾 `LayerNorm + Linear(dim, embed_dim)` 投影到解码器宽度
+- **可选** 绝对 2D 位置向量 `--enc-pos`（见 4.6）
 
 **关键参数 `stages`**：决定输出网格大小 = memory token 数。
 
@@ -247,6 +255,56 @@ node := IDC node node | IDC node node node | leaf
 
 修复后可达性：`labels_c150` 剩 **1/267,571** 被拒（那是词表缺 token，不是文法），
 `labels_extj` **0/4,405**。
+
+### 4.6 位置信息：一个被漏掉的架构部件（2026-10-27 查实）
+
+**结论先说：在 `--enc-pos` 之前，编码器输出对「墨迹在哪」是完全不敏感的。**
+
+推理链只有三步，每一步都能单独验证：
+
+1. patch embedding 是 `Conv2d(1, W, patch_size, patch_size)`，**非重叠**，不含位置信息；
+2. 编码器里唯一的另一个位置信号是窗口内的**相对**位置偏置 `rp`，
+   它只区分「同窗口内谁在谁的左边」，不区分「窗口在哪」；
+3. 解码器的交叉注意是 `cross_attn(norm2(x), memory, memory)`，
+   对 memory 的**顺序是一个集合函数**，没有任何位置项。
+
+三步合起来的可检验预测是「memory 是一个 multiset」。实测（`temp/position_probe.py`、
+`temp/position_blind.py`，权重 `s2k_best.pt`，128px / patch 4 / ws 8 / 1024 token）：
+
+| 操作 | 结果 |
+| ---- | ---- |
+| 反转 1024 个 memory token 的顺序 | 最后一步 logits **完全相同**，max\|diff\| 3.8e-06 |
+| 随机置换 1024 个 memory token | **完全相同**，max\|diff\| 4.3e-06 |
+| 同一方块画在 patch (2,2) vs (10,10) | memory **multiset 逐位相同**，gap **0.0** |
+| 同一方块画在 patch (0,0) vs (24,24) | 同上，且**输出同一个 IDS** |
+
+也就是说：**两张只有墨迹位置不同的图，对这个模型是同一个输入。**
+对一个汉字来说，这恰好是 ⿰ 与 ⿱ 要区分的东西。
+模型仍然能拿到「每个 32×32 px 窗口内部」的相对排布（128px 字的四分之一），
+这才是它能做到 0.65 而不是 0 的原因。
+
+**修复**：`--enc-pos`，在编码器输出上加一个可学习的绝对 2D 位置向量。
+
+```python
+out = self.proj(x.view(B, H * W, D))
+if self.pos is not None:            # (1, 32*32, 256)，std 0.02
+    out = out + self.pos[:, : out.shape[1]]
+```
+
+- 位置必须加在**编码器内部**，因为所有调用方（`eval_split`、`eval_gen`、
+  `eval_all`、各探针）都是直接调 `model.encoder(...)`。
+- 因为解码器是集合函数，**给每个 token 打上「它在哪」的标签就等于修好了**；
+  token 顺序仍然不影响输出，这是正确的，不是缺陷。
+- 新增 262,144 个参数（1024 × 256），8.13M → 8.39M。单 token 加法，实测无速度影响。
+- 默认**关闭**，`model_kwargs_from_checkpoint` 缺省 `enc_pos=False`，
+  所以 `--enc-pos` 之前写下的所有 checkpoint 仍然能原样重建。
+- 契约测试四条：`test_encoder_without_pos_is_blind_to_absolute_position`（锁住缺陷）、
+  `test_encoder_with_pos_can_tell_where_the_ink_is`（锁住修复）、
+  `test_enc_pos_round_trips_through_a_checkpoint`（新旧 checkpoint 都能重建）。
+
+> 顺带修掉一个由此暴露的 off-by-one：`SwinEncoder` 循环里的 `H //= 2`
+> 在**最后一个 stage 之后也会执行**，所以用它算输出网格会少一半
+> （64px/1 stage 得 8×8，实际是 16×16）。新增 `out_grid` 时改为独立计算，未被其它代码使用。
 
 > 诚实说明：这两个修复**没有涨点**（同 checkpoint 同图：旧规则 0.5550 / 新规则 0.5375，
 > 在 n=400 的噪声内），因为只有 0.036% 的标签用到这些结构。它是正确性修复，不是优化。
@@ -481,6 +539,8 @@ epoch 26 之后开始回落（0.7950 → 0.7800 → 0.7750），而 `fit` 仍在
 | 10 | 训练器评 Ext J 用 `hold_rows[:200]`（未 shuffle） | 子集比全集难 6～10 点，方向不定 | §2.4 表 |
 | 11 | 训练器金标是 `decode(encode(label))`，`eval_gen` 用原始 label | 同权重同图差最多 19 点 | `temp/metric_gap.py` |
 | 12 | 标签统一 padding 到 96，平均 IDS 仅 ~14 token | 1024 token 时 ~75% 的 step 花在 pad 上 | `TrimCollate`，0.60 → 0.34 s/step |
+| 13 | **编码器没有任何绝对位置信息**：patch 投影是非重叠卷积，唯一位置信号是窗口内相对偏置，解码器交叉注意又是集合函数 | **memory 成为 multiset：墨迹换位置，模型输出不变**（实测 gap 0.0） | `--enc-pos`，`test_encoder_without_pos_is_blind_to_absolute_position` |
+| 14 | `SwinEncoder` 里 `H //= 2` 在最后一个 stage 后也执行 | 用它算输出网格会少一半（64px/1 stage 得 8×8，实际 16×16） | 独立计算 `out_grid` |
 
 另外两个工具级问题：`tools/eval_gen.py` 不读 checkpoint 的 `enc_stages`（导致 `s3_best.pt` 根本加载不了），
 `tools/check_grammar_reach.py` 的 `reachable()` 把 `<EOS>` 喂给 `advance()`（导致报告「全部标签不可达」）。
@@ -603,24 +663,39 @@ epoch 26 之后已见过拟合迹象（§6.2）。
 
 ### 9.3 下一步优先级
 
-1. **先把度量固定下来，再谈模型。** 所有对外数字走 `tools/eval_all.py`
-   （全集 4,405、beam 4、同时出 raw 与 rt）。训练日志的 `EXT J` 只当趋势。
-   该工具已就位，并有测试锁住「两种金标确实不同」这个前提
-   （`tests/test_gen_contract.py::test_two_reference_strings_really_do_disagree`）。
-2. **分离「token 数」与「每 patch 像素数」。** `s2k` 相对 `s1` 同时改了
-   图像 64→128px 和 token 256→1024，收益无法归因。最小成本的拆分是
-   `64px + patch 2`（同样是 1024 token、像素不变），一个 36 min/epoch × 10 epoch ≈ 6 h 的 run
-   就能给出答案。若 `64px+p2` 也到 0.79，杠杆是 token 数；若停在 0.6 附近，杠杆是像素。
-3. **`--enc-window 16` 对照。** 128px 下窗口 8 只覆盖四分之一个字（§4.2），
-   而字形需要全局结构。这一个参数改动同时是「感受野」实验，也是 §9.2(b) 里
-   跨分辨率不可迁移问题的直接检验。注意窗口 ×2 ≈ 算力 ×4，可能需要降 batch。
-4. **见过拟合拐点。** epoch 26 之后 Ext J 回落而 `fit` 仍升（§6.2）。
-   下一步训练应加早停（按全集 rt 判定）与更强的数据增广，而不是简单加 epoch。
-5. **排序空间只剩 10.1 点**（`beam4_rt 0.9446` vs `gly_rt 0.8440`）。
-   旧版本文里的 18.5 点是混口径算出来的，重排实验的期望收益要按 10.1 点重新评估，
-   优先级低于第 2、3 条。
+**2026-10-27 下午已重排：位置缺陷（§4.6）升为第一位，它把原来的 2、3 条都变成了「修好之后再做」。**
+
+1. **`--enc-pos`（正在跑 `pos1`）。** 编码器没有绝对位置，memory 是 multiset，
+   墨迹换位置模型看不见（§4.6）。这是目前唯一已知的、能解释 ⿰/⿱ 类错误的结构性缺陷。
+   配置与 `s2k` 完全相同，只多这一个 flag，20 epoch。
+   判据：全集 `gly_raw` 是否显著高于 `s2k_best` 的 **0.6518**。
+2. **修复后再做「token 数 vs 每 patch 像素数」的归因。** 原计划的 `64px + patch 2`
+   已在 2026-10-27 16:35 启动过一次，跑到 epoch 1 中段主动停掉：
+   在一个已知缺位置信息的架构上做容量归因，结论要重做，不如先把位置修好。
+   脚本 [`../tools/run_p2k.ps1`](../tools/run_p2k.ps1) 保留，随时可跑
+   （实测 8.03 ms/样本，5380 MiB，34 min/epoch，与 `s2k` 同价）。
+3. **`--enc-window 16` 对照。** 补上位置之后，窗口大小的含义也变了：
+   窗口是唯一提供「相对位置」的地方，窗口越大模型能拿到的相对关系越多。
+   窗口 ×2 ≈ 算力 ×4，可能需要降 batch。
+4. **看过拟合拐点。** `s2k` 在 epoch 26 之后 Ext J 回落而 `fit` 仍升（§6.2）。
+   训练器现在同时打印 raw 与 rt，并且 Ext J 切片已改为按 seed 随机（§2.4），
+   所以早停判据可以直接用日志里的 `EXT J`（raw）。
+5. **排序空间约 10.1 点**（`beam4_rt 0.9446` vs `gly_rt 0.8440`）。
+   旧版本文里的 18.5 点是混口径算出来的。位置修好后这个空档要重新测。
 6. **数据侧**：同分布已接近饱和（`fit 0.9850`，`beam-4 fit 1.0000`），
    所以新增数据只有带来**新字符/新风格**才有价值。`data_fonts` 的 `images` 目录是空的，不可用。
+7. **词表/文法的天花板已经排除**：`temp/vocab_ceiling.py` 实测 Ext J 的
+   gold 串 **0/4,405** 出现 `<UNK>`、**0/4,405** 文法不可达，
+   可达上限 **1.0000**。所以剩余误差全部是模型问题，不是表达能力问题。
+
+### 9.4 已排除的可能性（省得再查一遍）
+
+| 假设 | 实测 | 出处 |
+| ---- | ---- | ---- |
+| 词表缺 Ext J 需要的叶子 | 0/4,405 出现 `<UNK>` | `temp/vocab_ceiling.py` |
+| 文法挡住了合法 gold | 0/4,405 不可达 | 同上 |
+| 训练集泄漏进 Ext J | 0（字/图/码位三重检查） | §9.2(a) |
+| 高分辨率可以靠热启动 | 不能，零样本 0.0000 | §9.2(b) |
 
 ---
 

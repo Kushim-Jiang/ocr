@@ -54,6 +54,7 @@ def model_kwargs_from_checkpoint(ck: dict) -> dict:
         "dropout": ca.get("dropout", 0.1),
         "enc_stages": ca.get("enc_stages"),
         "enc_window": ca.get("enc_window", 8),
+        "enc_pos": ca.get("enc_pos", False),
     }
 
 
@@ -78,6 +79,7 @@ class IDSOCRModel(nn.Module):
         dropout: float = 0.1,
         enc_stages: int | None = None,
         enc_window: int = 8,
+        enc_pos: bool = False,
     ):
         super().__init__()
         self.bos_id = bos_id
@@ -94,6 +96,7 @@ class IDSOCRModel(nn.Module):
             drop=dropout,
             stages=enc_stages,
             ws=enc_window,
+            pos_embed=enc_pos,
         )
         self.enc_depths = self.encoder.depths
 

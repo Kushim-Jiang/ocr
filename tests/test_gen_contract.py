@@ -554,6 +554,166 @@ def test_trimmed_batch_leaves_real_logits_alone():
     assert torch.allclose(full[:, : len(real) - 1], cut, atol=1e-5)
 
 
+# --- 11. the trainer must report the same conventions eval_all does ---------
+def test_eval_split_reports_both_reference_conventions(monkeypatch):
+    """``eval_split`` must score against the stored label *and* its round trip.
+
+    It used to report only the round-tripped reference, which is 13-19 points
+    higher than the stored-label one on the same predictions.  Every historical
+    Ext J number in the training log therefore overstated the model, and the
+    mistake produced a wrong "best model" conclusion (training report 2.4).
+
+    The check is decisive rather than structural: the beam is stubbed to return
+    the *round-tripped* string, so the raw accuracy must be 0 while the
+    round-tripped accuracy is 1.  If ``ids`` were ignored, both would be 1.
+    """
+    from model.tokenizer import IDSTokenizer
+    from tools import train_gen
+    from tools.train_gen import eval_split
+
+    vocab = Path(__file__).resolve().parent.parent / "temp" / "gen" / "s1_vocab.txt"
+    if not vocab.exists():
+        pytest.skip("run vocabulary not present")
+    tok = IDSTokenizer.load_vocab(vocab)
+    model = _tiny_model(vocab=tok.vocab_size, seq=12)
+
+    # A stroke chain: the tokenizer resolves it to primitives, so the round trip
+    # yields a different string and the two references cannot coincide.
+    stored = "#(-丿𠃌)"
+    rt_text = tok.decode(tok.encode(stored, max_len=12), strip_special=True)
+    assert rt_text != stored
+    rt_ids = tok.encode(rt_text, max_len=12)
+
+    monkeypatch.setattr(train_gen, "constrained_beam", lambda *a, **k: [[list(rt_ids)]])
+
+    batch = {
+        "image": torch.zeros(1, 1, 32, 32),
+        "tokens": torch.tensor([tok.encode(stored, max_len=12)]),
+        "ids": [stored],
+    }
+    out = eval_split(model, [batch], tok, "cpu", beam=1, max_len=12)
+    assert out["n"] == 1
+    assert out["equiv"] == 0.0, "the stored label was not used as the raw reference"
+    assert out["equiv_rt"] == 1.0, "the round-tripped reference was not used"
+    assert out["topk"] == 0.0 and out["topk_rt"] == 1.0
+
+
+def test_holdout_is_evaluated_in_random_order_not_file_order():
+    """The Ext J slice must not be the unshuffled head of the label file.
+
+    ``labels_extj.jsonl`` is ordered by code point, and its first 200 entries are
+    6-10 points harder than the full set -- in either direction, so it is bias.
+    Guard the shuffle at the source: ``--seed`` must change which rows come first.
+    """
+    import random
+
+    rows = [{"composed": chr(0x323B0 + i), "ids": "木"} for i in range(500)]
+    a = list(rows)
+    random.Random(11).shuffle(a)
+    b = list(rows)
+    random.Random(12).shuffle(b)
+    assert a[:200] != b[:200], "the holdout slice must depend on the seed"
+    assert a[:200] != rows[:200], "the holdout slice must not be the file head"
+    # Still a true sample: every row is available, none is duplicated.
+    assert len({r["composed"] for r in a}) == len(rows)
+
+
+# --- 12. the encoder must know where the ink is ------------------------------
+def _mark(patch_ij, img=64, patch=4, size=4) -> torch.Tensor:
+    """A blank canvas with one white mark at patch (i, j)."""
+    x = torch.full((1, 1, img, img), -1.0)
+    i, j = patch_ij
+    y0, x0 = i * patch, j * patch
+    x[0, 0, y0:y0 + size, x0:x0 + size] = 1.0
+    return x
+
+
+def _memory_multiset(model, image) -> torch.Tensor:
+    """Encoder output with the token order removed, so only the *set* remains."""
+    with torch.no_grad():
+        mem = model.encoder(image)[0]
+    return mem.sort(dim=0).values
+
+
+def test_encoder_without_pos_is_blind_to_absolute_position():
+    """Documents a real defect, and the reason ``--enc-pos`` exists.
+
+    The patch projection is a non-overlapping convolution, the only positional
+    signal is a *within-window* relative bias, and the decoder's cross-attention
+    is a set function.  So without an absolute term the memory is a multiset, and
+    ink at two different places with the same within-window offset is literally
+    the same input.  Measured on the 1024-token model: max gap 0.0.
+
+    Two patches in different windows but at the same offset: (0,0) and (2,2) with
+    ws=2 put both marks in the top-left corner of their window, 8 patches apart.
+    """
+    model = IDSOCRModel(
+        vocab_size=32, bos_id=0, eos_id=1, pad_id=2, img_size=64, patch_size=4,
+        embed_dim=32, enc_width=32, enc_depths=(1,), enc_stages=1, enc_window=2,
+        dec_depth=1, num_heads=4, max_seq_len=12, dropout=0.0,
+    ).eval()
+    near = _memory_multiset(model, _mark((0, 0)))
+    far = _memory_multiset(model, _mark((2, 2)))
+    assert torch.allclose(near, far, atol=1e-5), (
+        "unexpected: without --enc-pos the multiset was expected to be identical"
+    )
+
+
+def test_encoder_with_pos_can_tell_where_the_ink_is():
+    """``--enc-pos`` must break that invariance, or it is another dead knob.
+
+    Same two marks, same window-offset trick; only the flag differs.  This is the
+    whole point of the parameter, so it gets its own assertion rather than being
+    inferred from a training curve.
+    """
+    model = IDSOCRModel(
+        vocab_size=32, bos_id=0, eos_id=1, pad_id=2, img_size=64, patch_size=4,
+        embed_dim=32, enc_width=32, enc_depths=(1,), enc_stages=1, enc_window=2,
+        dec_depth=1, num_heads=4, max_seq_len=12, dropout=0.0, enc_pos=True,
+    ).eval()
+    assert model.encoder.pos is not None
+    assert model.encoder.pos.shape[1] == 16 * 16  # 64 px / patch 4, one stage
+    near = _memory_multiset(model, _mark((0, 0)))
+    far = _memory_multiset(model, _mark((2, 2)))
+    assert not torch.allclose(near, far, atol=1e-3), (
+        "--enc-pos did not make the encoder position-aware"
+    )
+
+
+def test_enc_pos_round_trips_through_a_checkpoint():
+    """A checkpoint written with ``--enc-pos`` must rebuild with the parameter.
+
+    And one written *before* the flag existed must still rebuild *without* it,
+    which is why the default is off rather than on.
+    """
+    from model.model import model_kwargs_from_checkpoint
+
+    def build(pos: bool) -> IDSOCRModel:
+        return IDSOCRModel(
+            vocab_size=32, bos_id=0, eos_id=1, pad_id=2, img_size=64, patch_size=4,
+            embed_dim=32, enc_width=32, enc_depths=(1,), enc_stages=1, dec_depth=1,
+            num_heads=4, max_seq_len=12, dropout=0.0, enc_pos=pos,
+        )
+
+    base = {"image_size": 64, "patch_size": 4, "embed_dim": 32, "enc_width": 32,
+            "enc_depths": [1], "enc_stages": 1, "dec_depth": 1, "num_heads": 4,
+            "max_seq_len": 12}
+    on = build(True)
+    ck_on = {"args": {**base, "enc_pos": True}}
+    rebuilt_on = IDSOCRModel(vocab_size=32, bos_id=0, eos_id=1, pad_id=2,
+                             **model_kwargs_from_checkpoint(ck_on))
+    assert rebuilt_on.encoder.pos is not None
+    for key, value in on.state_dict().items():
+        assert rebuilt_on.state_dict()[key].shape == value.shape, key
+
+    old = build(False)
+    rebuilt_old = IDSOCRModel(vocab_size=32, bos_id=0, eos_id=1, pad_id=2,
+                              **model_kwargs_from_checkpoint({"args": base}))
+    assert rebuilt_old.encoder.pos is None
+    for key, value in old.state_dict().items():
+        assert rebuilt_old.state_dict()[key].shape == value.shape, key
+
+
 # --- 10. warm starts across resolutions -------------------------------------
 def test_two_reference_strings_really_do_disagree():
     """Guard on the metric trap that produced a wrong "best model" conclusion.

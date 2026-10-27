@@ -583,6 +583,17 @@ def eval_split(
 ) -> dict:
     """Character accuracy of the top-1 parse, plus top-K hit rate.
 
+    Two reference conventions are reported for every metric, because a number is
+    meaningless without the string it was measured against and the two differ by
+    up to 19 points on the same predictions (training report section 2.4):
+
+    ``*_raw``  the stored label, as ``tools/eval_all.py`` and ``tools/eval_gen.py``
+               score it.  **This is the number to quote.**
+    ``*_rt``   ``decode(encode(label))``, the round-tripped reference this function
+               used to use exclusively.  The round trip is lossy on 23% of labels,
+               and the model emits token sequences, so it often matches this one
+               exactly; that inflated every historical Ext J number by ~13 points.
+
     ``topk`` is the number that matters for the structured loss: it says whether
     a correct IDS exists anywhere in the beam at all.  If it is zero the margin
     loss has no positive to raise and silently degrades to cross entropy, so this
@@ -593,7 +604,10 @@ def eval_split(
     number would compare two different strings and means nothing.
     """
     model.eval()
-    strict = equiv = total = topk = tok_exact = 0
+    counts = dict.fromkeys(
+        ("strict", "equiv", "topk", "strict_rt", "equiv_rt", "topk_rt", "tok_exact"), 0
+    )
+    total = 0
     gram = IdsGrammar(tokenizer._id_to_token, tokenizer.eos_id)
     i = 0
     enc_spread = 0.0
@@ -601,6 +615,10 @@ def eval_split(
     for batch in loader:
         images = batch["image"].to(device)
         tokens = batch["tokens"]
+        # ``GlyphDS`` returns the label it encoded in ``ids``; that is the stored
+        # string this split was built from, i.e. the raw reference.  Older
+        # callers that hand-build batches may omit it.
+        stored = batch.get("ids")
         memory = model.encoder(images)
         # If the encoder output stops varying across the batch, the decoder can
         # only learn the label marginal: the loss keeps falling while accuracy
@@ -625,44 +643,50 @@ def eval_split(
         for local, cands in enumerate(seqs):
             if cands and isinstance(cands[0], int):
                 cands = [cands]  # return_n == 1 returns a flat list
-            gold = (
-                golds[i]
-                if golds is not None and i < len(golds)
-                else tokenizer.decode(tokens[local].tolist(), strip_special=True)
-            )
+            if golds is not None and i < len(golds):
+                gold = golds[i]
+            elif stored is not None:
+                gold = stored[local]
+            else:
+                gold = tokenizer.decode(tokens[local].tolist(), strip_special=True)
             i += 1
             total += 1
             texts = [tokenizer.decode(c, strip_special=True) for c in cands]
             pred = texts[0]
+            gold_rt = tokenizer.decode(
+                tokenizer.encode(gold, max_len=max_len), strip_special=True
+            )
             if pred == gold:
-                strict += 1
-                equiv += 1
+                counts["strict"] += 1
+                counts["equiv"] += 1
             elif same_glyph(pred, gold):
-                equiv += 1
+                counts["equiv"] += 1
+            if pred == gold_rt:
+                counts["strict_rt"] += 1
+                counts["equiv_rt"] += 1
+            elif same_glyph(pred, gold_rt):
+                counts["equiv_rt"] += 1
             # Token-level exactness avoids the tokenizer round-trip ceiling: the
             # string metric saturates at 0.7675 because tokenize resolves
             # characters to stroke primitives and decode cannot undo that, so a
             # perfect model still scores 0.7675 on strings.  Without this number a
-            # genuinely improving model looks stuck.
+            # genuinely improving model looks stuck.  Measured against the raw
+            # label, which is the sequence the model is asked to produce.
             gold_ids = tokenizer.encode(gold, max_len=max_len)
             if tokenizer.eos_id in gold_ids:
                 gold_ids = gold_ids[: gold_ids.index(tokenizer.eos_id) + 1]
             if list(cands[0])[: len(gold_ids)] == gold_ids:
-                tok_exact += 1
+                counts["tok_exact"] += 1
             if any(t == gold or same_glyph(t, gold) for t in texts if t):
-                topk += 1
+                counts["topk"] += 1
+            if any(t == gold_rt or same_glyph(t, gold_rt) for t in texts if t):
+                counts["topk_rt"] += 1
         if limit and total >= limit:
             break
     n = max(1, total)
-    return {
-        "n": total,
-        "strict": strict / n,
-        "equiv": equiv / n,
-        "topk": topk / n,
-        "tok_exact": tok_exact / n,
-        "beam": beam,
-        "enc_spread": enc_spread / max(1, enc_batches),
-    }
+    out = {k: v / n for k, v in counts.items()}
+    out.update({"n": total, "beam": beam, "enc_spread": enc_spread / max(1, enc_batches)})
+    return out
 
 
 class CandidateCache:
@@ -798,6 +822,12 @@ def main() -> None:
                          "the image at 64 px but a quarter of it at 128 px; scale it with the image "
                          "size to keep the two regimes comparable (attention cost is quadratic in "
                          "this number)")
+    ap.add_argument("--enc-pos", action="store_true",
+                    help="add an absolute 2-D positional vector to each memory token. Without it "
+                         "the encoder output is position-invariant AS A MULTISET: the decoder's "
+                         "cross-attention is a set function and the encoder has no absolute "
+                         "position, so ink at patch (2,2) and ink at patch (24,24) were measured "
+                         "to produce bit-identical memory and the same IDS")
     ap.add_argument("--patch-size", type=int, default=4,
                     help="encoder patch size; 4 at 64 px gives a 16x16 initial grid")
     ap.add_argument("--accum", type=int, default=1,
@@ -909,6 +939,11 @@ def main() -> None:
         for ln in (root / args.holdout_labels).read_text(encoding="utf-8").splitlines()
         if ln
     ]
+    # Evaluate a random slice, not the head.  ``labels_extj.jsonl`` is in code
+    # point order and its first 200 entries are 6-10 points harder than the full
+    # set -- in either direction, so it is bias, not noise.  Every historical
+    # Ext J number in the training log came from that biased head.
+    random.Random(args.seed).shuffle(hold_rows)
     if args.canon_labels:
         # Training on the normal form removes the obligation to guess which
         # bracketing we happened to store.  Evaluation keeps the original labels
@@ -1018,11 +1053,13 @@ def main() -> None:
         max_seq_len=args.max_seq_len,
         dropout=args.dropout,
         enc_window=args.enc_window,
+        enc_pos=args.enc_pos,
     ).to(device)
     # Record the resolved architecture so a checkpoint always rebuilds as itself.
     args.enc_depths = list(model.enc_depths)
     print(f"params {sum(p.numel() for p in model.parameters()):,}  enc_depths {model.enc_depths}"
-          f"  enc_window {args.enc_window}")
+          f"  enc_window {args.enc_window}  enc_pos {args.enc_pos}"
+          f"  memory {model.encoder.out_grid[0]}x{model.encoder.out_grid[1]}")
 
     if args.init_from:
         if args.resume:
@@ -1225,6 +1262,15 @@ def main() -> None:
                 f" | EXT J {h['equiv']:.4f} [strict {h['strict']:.4f}] n={h['n']}",
                 flush=True,
             )
+            # The round-tripped reference is what every historical number used.
+            # Printing it next to the stored-label one keeps the two from being
+            # compared by accident; only ``*raw`` is comparable to eval_all.
+            print(
+                f"  same, round-tripped reference (historical, DO NOT quote): "
+                f"fit {t['equiv_rt']:.4f} | in-domain {v['equiv_rt']:.4f} | "
+                f"EXT J {h['equiv_rt']:.4f}",
+                flush=True,
+            )
             print(
                 f"  token-exact (string metric caps at ~0.767): "
                 f"fit {t['tok_exact']:.4f} | in-domain {v['tok_exact']:.4f} | "
@@ -1237,10 +1283,14 @@ def main() -> None:
                 flush=True,
             )
             tf_seq, tf_tok = _teacher_forced_seq_acc(model, va_loader, tok, device, limit=args.eval_samples)
+            # ``tf_seq`` is measured against the encoded targets, i.e. the
+            # round-tripped reference, so the gap must be taken against
+            # ``equiv_rt``.  Subtracting the raw accuracy instead is exactly the
+            # cross-convention error that produced a "negative compounding gap".
             print(
                 f"  teacher-forced (same in-domain images): whole-seq {tf_seq:.4f}, "
-                f"token {tf_tok:.4f} | free-running {v['equiv']:.4f} "
-                f"-> compounding gap {tf_seq - v['equiv']:+.4f}",
+                f"token {tf_tok:.4f} | free-running (rt reference) {v['equiv_rt']:.4f} "
+                f"-> compounding gap {tf_seq - v['equiv_rt']:+.4f}",
                 flush=True,
             )
             if t["enc_spread"] < 1e-4:
@@ -1252,6 +1302,9 @@ def main() -> None:
                 )
             else:
                 print(f"  encoder spread (higher = more image-dependent): {t['enc_spread']:.4f}", flush=True)
+            # Best-model gating uses the raw (stored-label) convention, the same
+            # one tools/eval_all.py reports.  Checkpoints written before
+            # 2026-10-27 recorded the round-tripped figure here instead.
             acc = h["equiv"]
             if args.auto_stage2 and args.loss == "ce" and not stage2_on:
                 # Gate on the *training* split: that is where a correct candidate
@@ -1278,6 +1331,7 @@ def main() -> None:
                     "vocab_size": tok.vocab_size,
                     "args": vars(args),
                     "extj_acc": acc,
+                    "extj_acc_rt": h["equiv_rt"],
                     "epoch": epoch,
                     "step": step,
                     "best_equiv": best_equiv,
@@ -1293,6 +1347,7 @@ def main() -> None:
                         "vocab_size": tok.vocab_size,
                         "args": vars(args),
                         "extj_acc": acc,
+                    "extj_acc_rt": h["equiv_rt"],
                         "epoch": epoch,
                         "step": step,
                         "best_equiv": best_equiv,
