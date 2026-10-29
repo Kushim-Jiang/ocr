@@ -24,14 +24,16 @@ import argparse
 import json
 import math
 import random
+import re
 import sys
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 from torch.utils.data._utils.collate import default_collate
 from torchvision import transforms
 from PIL import Image
@@ -48,6 +50,61 @@ EXTJ = (0x323B0, 0x3347F)
 
 def is_extj(ch: str) -> bool:
     return bool(ch) and EXTJ[0] <= ord(ch[0]) <= EXTJ[1]
+
+
+_STYLE_RE = re.compile(r"_([A-Za-z0-9]+)\.png$")
+
+
+def style_tag(name: str) -> str:
+    """The glyph-style family of a rendered image: ``G``, ``T``, ``V``, ``B``...
+
+    The codechart renders carry a per-source suffix (mainland G, Taiwan T, Japan
+    J, Korea K, Vietnam V, ...), and the style families are not distributed the
+    same way in the training corpus and in Ext J.
+    """
+    m = _STYLE_RE.search(name)
+    return m.group(1) if m else "?"
+
+
+def style_shares(rows: list[dict]) -> dict[str, float]:
+    counts = Counter(style_tag(r["file"]) for r in rows)
+    total = sum(counts.values())
+    return {k: v / total for k, v in counts.items()}
+
+
+def style_weights(
+    train_rows: list[dict],
+    hold_rows: list[dict],
+    lo: float = 0.3,
+    hi: float = 4.0,
+) -> list[float]:
+    """Per-row sampling weights that move the training mix toward the holdout's.
+
+    Measured on this data: Ext J is 22.5% ``V`` + 20.5% ``B``, while the training
+    corpus is 5.3% + 1.3%, and the model is 10-15 points worse on exactly those
+    two families -- on seen characters as well as unseen ones (``temp/style_diag.py``).
+    That is a style prior, not a character-difficulty effect, so re-weighting the
+    sampler is the direct fix.
+
+    Weights are clipped: a family that is absent from the holdout keeps ``lo`` of
+    its rows rather than being dropped (28% of the corpus is ``J``/``P``, which
+    still teaches real variation), and a rare family cannot be repeated without
+    bound, which is the catastrophic-forgetting failure this project already hit
+    once when fine-tuning on a narrow subset.
+    """
+    tgt = style_shares(hold_rows)
+    cur = style_shares(train_rows)
+    return [
+        min(hi, max(lo, tgt.get(style_tag(r["file"]), 0.0) / cur[style_tag(r["file"])]))
+        for r in train_rows
+    ]
+
+
+def weighted_shares(shares: dict[str, float], weights_by_style: dict[str, float]) -> dict[str, float]:
+    """The style mix a weighted sampler actually produces (proportional to w*p)."""
+    mass = {k: shares[k] * weights_by_style.get(k, 0.0) for k in shares}
+    total = sum(mass.values())
+    return {k: v / total for k, v in mass.items()}
 
 
 def load_weights_into(model, path: str, device) -> int:
@@ -870,6 +927,15 @@ def main() -> None:
                          "near-duplicates")
     ap.add_argument("--canon-labels", action="store_true",
                     help="train on the re-bracketing normal form of each label")
+    ap.add_argument("--style-balance", action="store_true",
+                    help="sample training rows so the glyph-style mix moves toward the holdout's "
+                         "(Ext J is 43%% V/B against 6.6%% in training)")
+    ap.add_argument("--style-lo", type=float, default=0.3,
+                    help="floor on a style's sampling weight (keeps styles absent from the "
+                         "holdout in the mix)")
+    ap.add_argument("--style-hi", type=float, default=4.0,
+                    help="cap on a style's sampling weight (guard against over-fitting a "
+                         "narrow subset)")
     ap.add_argument("--auto-stage2", action="store_true",
                     help="switch from CE to the margin loss automatically once top-K hit rate on the "
                          "training split exceeds --stage2-topk")
@@ -1005,7 +1071,21 @@ def main() -> None:
         pool = None
 
     collate = TrimCollate(tok.pad_id)
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True,
+    sampler = None
+    if args.style_balance:
+        weights = style_weights(train_rows, hold_rows, args.style_lo, args.style_hi)
+        sampler = WeightedRandomSampler(weights, num_samples=len(train_rows), replacement=True)
+        cur, tgt = style_shares(train_rows), style_shares(hold_rows)
+        per_style = {
+            style_tag(r["file"]): w for r, w in zip(train_rows, weights)
+        }
+        got = weighted_shares(cur, per_style)
+        print("style mix  train -> sampler -> extj:", flush=True)
+        for st in sorted(cur, key=lambda k: -cur[k]):
+            print(f"  {st:3s} {cur[st]:6.3f} -> {got[st]:6.3f}   (extj {tgt.get(st, 0.0):6.3f})",
+                  flush=True)
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=sampler is None,
+                              sampler=sampler,
                               num_workers=args.workers, drop_last=True, pin_memory=True,
                               persistent_workers=args.workers > 0, collate_fn=collate)
     # Once the margin loss is active its candidates come from the cache, which
