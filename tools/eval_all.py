@@ -50,7 +50,35 @@ from model.model import IDSOCRModel, model_kwargs_from_checkpoint
 from model.tokenizer import IDSTokenizer
 from tools.eval_gen import SimpleDS
 from tools.grammar_decode import IdsGrammar, constrained_beam
-from tools.target_set import same_glyph
+from tools.target_set import same_glyph, token_equal
+
+
+def score_sample(pred: str, gold: str, tok: IDSTokenizer, max_len: int) -> dict:
+    """The four verdicts for one prediction, so the columns stay consistent.
+
+    ``gly_raw``   the string describes the same glyph as the stored label
+    ``tok_raw``   the prediction is exactly the label's token sequence
+    ``either``    their union -- **this is the accuracy to quote.**  A label whose
+                  primitive parameters the tokenizer rewrites (``#(-丿𠃌)`` ->
+                  ``[-#(P)#(HSg)]``) has no string a model could emit that passes
+                  ``gly_raw``, and that unreachable set is 8.7% of Ext J; a model
+                  that emits the label's exact tokens has identified the
+                  character as well as the toolkit permits.  Accepting a token
+                  match cannot credit another character: the 4,405 holdout labels
+                  have 4,298 distinct token sequences and **no** group of
+                  different labels shares one (``tools/metric_audit.py
+                  --injective``).
+    ``strict``    byte equality with the stored label
+    """
+    rt = tok.decode(tok.encode(gold, max_len=max_len), strip_special=True)
+    tok_raw = token_equal(tok, pred, gold, max_len=max_len)
+    return {
+        "strict": pred == gold,
+        "gly_raw": pred == gold or same_glyph(pred, gold),
+        "gly_rt": pred == rt or same_glyph(pred, rt),
+        "tok_raw": tok_raw,
+        "either": pred == gold or same_glyph(pred, gold) or tok_raw,
+    }
 
 
 def _vocab_for(ckpt: Path) -> Path:
@@ -83,7 +111,7 @@ def evaluate(ckpt_path: Path, max_samples: int, beam: int, batch_size: int, devi
         rows = rows[:max_samples]
     gram = IdsGrammar(tok._id_to_token, tok.eos_id)
 
-    n = eq_raw = eq_rt = st_raw = b4_raw = b4_rt = 0
+    n = eq_raw = eq_rt = st_raw = b4_raw = b4_rt = tok_raw = either = 0
     t0 = time.time()
     for images, golds in DataLoader(SimpleDS(rows, root / "images", size),
                                     batch_size=batch_size, num_workers=4):
@@ -98,10 +126,13 @@ def evaluate(ckpt_path: Path, max_samples: int, beam: int, batch_size: int, devi
             texts = [tok.decode(c, strip_special=True) for c in cands]
             pred = texts[0]
             rt = tok.decode(tok.encode(gold, max_len=max_len), strip_special=True)
+            sc = score_sample(pred, gold, tok, max_len)
             n += 1
-            st_raw += pred == gold
-            eq_raw += pred == gold or same_glyph(pred, gold)
-            eq_rt += pred == rt or same_glyph(pred, rt)
+            st_raw += sc["strict"]
+            eq_raw += sc["gly_raw"]
+            eq_rt += sc["gly_rt"]
+            tok_raw += sc["tok_raw"]
+            either += sc["either"]
             b4_raw += any(t == gold or same_glyph(t, gold) for t in texts if t)
             b4_rt += any(t == rt or same_glyph(t, rt) for t in texts if t)
     del model
@@ -113,6 +144,8 @@ def evaluate(ckpt_path: Path, max_samples: int, beam: int, batch_size: int, devi
         "n": n,
         "gly_raw": eq_raw / n,
         "gly_rt": eq_rt / n,
+        "tok_raw": tok_raw / n,
+        "either": either / n,
         "strict_raw": st_raw / n,
         "beam4_raw": b4_raw / n,
         "beam4_rt": b4_rt / n,
@@ -143,13 +176,15 @@ def main() -> None:
         raise SystemExit("no checkpoints matched")
 
     print(f"{'model':14s} {'epoch':>5s} {'n':>5s} {'gly_raw':>7s} {'gly_rt':>7s} "
-          f"{'st_raw':>7s} {'beam4_raw':>9s} {'beam4_rt':>9s} {'secs':>5s}", flush=True)
+          f"{'tok_raw':>7s} {'either':>7s} {'st_raw':>7s} {'beam4_raw':>9s} "
+          f"{'beam4_rt':>9s} {'secs':>5s}", flush=True)
     results = []
     for path in paths:
         r = evaluate(path, args.max_samples, args.beam, args.batch_size, device)
         results.append(r)
         print(f"{r['model']:14s} {r['epoch']!s:>5s} {r['n']:5d} {r['gly_raw']:7.4f} "
-              f"{r['gly_rt']:7.4f} {r['strict_raw']:7.4f} {r['beam4_raw']:9.4f} "
+              f"{r['gly_rt']:7.4f} {r['tok_raw']:7.4f} {r['either']:7.4f} "
+              f"{r['strict_raw']:7.4f} {r['beam4_raw']:9.4f} "
               f"{r['beam4_rt']:9.4f} {r['seconds']:5d}", flush=True)
     if args.out:
         Path(args.out).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
