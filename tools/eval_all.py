@@ -50,6 +50,7 @@ from model.model import IDSOCRModel, model_kwargs_from_checkpoint
 from model.tokenizer import IDSTokenizer
 from tools.eval_gen import SimpleDS
 from tools.grammar_decode import IdsGrammar, constrained_beam
+from tools.metric_audit import trainer_slice
 from tools.target_set import same_glyph, token_equal
 
 
@@ -91,7 +92,15 @@ def _vocab_for(ckpt: Path) -> Path:
     raise SystemExit(f"no vocabulary for {ckpt.name}")
 
 
-def evaluate(ckpt_path: Path, max_samples: int, beam: int, batch_size: int, device) -> dict:
+def evaluate(
+    ckpt_path: Path,
+    max_samples: int,
+    beam: int,
+    batch_size: int,
+    device,
+    eval_slice: int = 0,
+    slice_seed: int = 11,
+) -> dict:
     ck = torch.load(ckpt_path, map_location=device, weights_only=False)
     a = ck.get("args") or {}
     tok = IDSTokenizer.load_vocab(_vocab_for(ckpt_path))
@@ -107,6 +116,11 @@ def evaluate(ckpt_path: Path, max_samples: int, beam: int, batch_size: int, devi
     root = Path("data_hi") if size >= 128 else Path("data_codecharts")
     rows = [json.loads(ln) for ln in
             (root / "labels_extj.jsonl").read_text(encoding="utf-8").splitlines() if ln]
+    if eval_slice:
+        # Exactly the rows ``tools/train_gen.py`` reports as "EXT J", so a
+        # training log and this table can be read against each other.
+        keep = trainer_slice(eval_slice, slice_seed, len(rows))
+        rows = [r for i, r in enumerate(rows) if i in keep]
     if max_samples:
         rows = rows[:max_samples]
     gram = IdsGrammar(tok._id_to_token, tok.eos_id)
@@ -161,6 +175,9 @@ def main() -> None:
     ap.add_argument("--beam", type=int, default=4)
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--out", default="", help="write the rows as JSON here")
+    ap.add_argument("--eval-slice", type=int, default=0,
+                    help="score exactly the rows the trainer evaluates (0 = off)")
+    ap.add_argument("--slice-seed", type=int, default=11)
     args = ap.parse_args()
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -180,7 +197,8 @@ def main() -> None:
           f"{'beam4_rt':>9s} {'secs':>5s}", flush=True)
     results = []
     for path in paths:
-        r = evaluate(path, args.max_samples, args.beam, args.batch_size, device)
+        r = evaluate(path, args.max_samples, args.beam, args.batch_size, device,
+                     eval_slice=args.eval_slice, slice_seed=args.slice_seed)
         results.append(r)
         print(f"{r['model']:14s} {r['epoch']!s:>5s} {r['n']:5d} {r['gly_raw']:7.4f} "
               f"{r['gly_rt']:7.4f} {r['tok_raw']:7.4f} {r['either']:7.4f} "
