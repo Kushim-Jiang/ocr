@@ -305,6 +305,65 @@ def test_expressible_rejects_unknown_symbols():
     assert not _expressible(tok, "⿰木子", unk)  # 子 unseen by this vocab
 
 
+# ── 5b. distinct strings are not distinct targets ───────────────────────
+def test_pool_dedups_on_encoded_sequence_not_on_string():
+    """Two spellings can be one target, and ``marginal_loss`` must not count it twice.
+
+    The tokenizer drops a variant suffix (``尸.`` and ``尸`` both tokenise to
+    ``尸``), so ``target_set`` offers several strings that encode identically.
+    ``marginal_loss`` sums ``p(t)`` over the class, so counting the same target
+    twice inflates the sum and weakens the gradient -- and ``|T|`` must be the
+    number of genuinely different targets.
+    """
+    from model.tokenizer import IDSTokenizer
+    from tools.train_gen import TargetPool
+
+    label = "⿵門⿱⿱人丶⿴⿸尸口一"
+    tok = IDSTokenizer.from_labels([label])
+    pool = TargetPool([{"ids": label}], tok, cap=8, max_len=48, pad_id=tok.pad_id)
+    encs = [tuple(e) for e in pool.token[0]]
+    assert len(encs) == len(set(encs)), "the pool contains the same target twice"
+    assert len(encs) < 8
+
+
+def test_granular_only_collapses_a_purely_bracketing_class():
+    """If every alternative is a re-bracketing, multi-ref has nothing to add.
+
+    For this glyph all remaining writable targets are the same description of the
+    same ink written flat or nested, which ``--canon-labels`` already normalises
+    and the metric cannot distinguish -- so the granularity-only pool must fall
+    back to the single stored label rather than teach a distinction that earns
+    nothing.
+    """
+    from model.tokenizer import IDSTokenizer
+    from tools.train_gen import TargetPool
+
+    label = "⿵門⿱⿱人丶⿴⿸尸口一"
+    tok = IDSTokenizer.from_labels([label])
+    plain = TargetPool([{"ids": label}], tok, cap=8, max_len=48, pad_id=tok.pad_id)
+    gran = TargetPool([{"ids": label}], tok, cap=8, max_len=48, pad_id=tok.pad_id,
+                      granular_only=True)
+    assert plain.count[0] > 1, "fixture no longer has alternative spellings"
+    assert gran.count[0] == 1, [
+        tok.decode(e, strip_special=True) for e in gran.token[0]
+    ]
+
+
+def test_granular_only_keeps_a_real_contraction():
+    """A subtree written as a whole character is a genuinely different target."""
+    from model.tokenizer import IDSTokenizer
+    from tools.train_gen import TargetPool
+
+    label = "⿰木⿰又寸"
+    tok = IDSTokenizer.from_labels([label, "对", "权"])
+    pool = TargetPool([{"ids": label}], tok, cap=8, max_len=48, pad_id=tok.pad_id,
+                      granular_only=True)
+    entries = [tok.decode(e, strip_special=True) for e in pool.token[0]]
+    assert label in entries
+    assert any(len(e) < len(label) for e in entries), entries
+
+
+
 # --- 6. the equivalence-aware structured loss -------------------------------
 def test_hinge_is_zero_once_the_gap_is_satisfied():
     from tools.train_gen import structural_margin_loss

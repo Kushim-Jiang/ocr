@@ -507,6 +507,7 @@ python -m tools.train_gen \
 | `--loss` | `ce` | `ce` 是本项目唯一验证有效的；`margin`/`marginal` 见 6.4 |
 | `--canon-labels` | 关 | **建议开** |
 | `--style-balance` / `--style-lo` / `--style-hi` | 关 / 0.3 / 4.0 | 按留出集的风格分布重加权训练样本（§3.1）。`--style-hi` 是重复上限，防止把小族拟合死 |
+| `--multi-ref` / `--multi-ref-cap` / `--multi-ref-granular` | 1 / 8 / 关 | 对等价类做边缘似然。**必须开 granular**，否则 38% 的监督是度量看不见的括号差异（§6.3.1） |
 | `--multi-ref` | 1 | 一个图对应多个正确 IDS 的样本数 |
 | `--seed` | 0 | 11 是历史基线 |
 | `--max-train` | 0（全量） | 冒烟测试用 |
@@ -665,6 +666,57 @@ epoch 26 之后开始回落（0.7950 → 0.7800 → 0.7750），而 `fit` 仍在
 `--loss` 三种取值：`ce`（逐 token 交叉熵，对等价类用 `--multi-ref` 多参考答案展开）、
 `marginal`（对目标集合做边缘似然）、`margin`（结构化 margin，需候选缓存 `--cand-k/--cand-cache`）。
 **实测只有 `ce` 稳定**，另两种在当前规模下没有超过它。
+
+### 6.3.1 「把同一个字的所有等价分解都丢进去学」值得做吗（2026-10-30 查实）
+
+这是 `HISTORY.md` 里挂了很久的那条：「标签是字符的纯函数，没有矛盾监督可修；
+但写法自由度仍然成立且未测量，等拟合闸门通过后必须做 `multi-ref=1 vs 4` 的对照」。
+闸门早已通过（`fit 0.9850`、beam-4 `fit 1.0000`），下面先量，再决定花不花训练时间。
+
+**关键前提：评测本来就接受任意一种等价写法。** 所以「模型写了另一种合法写法」这件事
+**不需要靠 multi-ref 才能得分**——`same_glyph` 已经给了。multi-ref 能带来的只有一件事：
+让模型去挑一个**更容易写**的成员，从而少犯累积错误。
+
+于是问题变成「更易写的成员存在吗、模型写得出吗」。量出来的四件事
+（`tools/multiref_headroom.py`、`temp/pool_stats.py`）：
+
+| 量 | Ext J（4,298 个字 / 200 张图） | 训练集 200 |
+| -- | ------------------------------ | ---------- |
+| 可写目标数（cap 8，训练实际用的） | 7.18 | 7.74 |
+| 几乎不可写目标数（cap 64） | 28.9 | — |
+| **只是括号不同的成员**（度量看不见、`--canon-labels` 已归一） | **37.6%** | 38.1% |
+| 存在「更短的合法写法」的行 | 66.5% | 80.5% |
+| 其中模型**写得出**的更短写法 | **36.0%** | 43.5% |
+| 更短写法被词表过滤全灭的行 | **30.5%** | 37.0% |
+| 平均可省 token（cap 8） | **0.60 / 14.47** | 0.68 / 15.78 |
+| 模型**已经更偏好**另一个合法成员的行 | 36.0% | 45.0% |
+| 上限：`token_acc ** L` 折算的收益 | **+1.31 点** | +1.37 点 |
+
+四个结论：
+
+1. **朴素做法（把整类都丢进去）有害。** 38% 的成员只是括号不同，度量分辨不出、
+   `--canon-labels` 已经归一，给它们监督等于**把刚做好的规范化白做一遍**，
+   还会把 `|T|` 撑大、摊薄梯度。
+2. **真正可能有用的是「粒度」那一类**（把子树写成一个整字，序列更短），
+   而它正好是**词表过滤器**最容易杀掉的：30.5% 的 Ext J 行里，更短写法全部含
+   词表外字符，被 `_expressible` 丢掉。**这不是 bug，是词表只有 235 个 token 的必然结果。**
+3. **模型已经在 36% 的行上更偏好另一个合法成员**，而度量已经吃到了这部分收益，
+   所以「CE 在压制合法写法」这件事对准确率的实际损失接近 0。
+4. **上限只有 +1.3 点**（cap 8；即使把 cap 放到 64 也只到 ~+3.4），而且这个上限假设
+   「每个 token 的准确率可以原样搬到另一种写法上」——更短的写法用的是整字叶子，
+   token 更少见，实际很可能**低于**这个上限。
+
+**顺带修掉一个真缺陷**：`TargetPool` 按**字符串**去重，但不同字符串会编码成
+**同一个 token 序列**（`尸.` 与 `尸` 都是 token `尸`）。后果有两个：
+`marginal_loss` 的 `-log Σ_T p(t)` 把同一个目标算两遍（`|T|` 虚高、梯度被摊薄）；
+而且新的 `--multi-ref-granular` 会失效——先丢掉括号变体之后，那些编码到同一序列的
+后缀写法看起来是「新的」，于是又被收了回来。现在改成**先按编码去重、再判括号**
+（`test_pool_dedups_on_encoded_sequence_not_on_string`、两条 granular 测试）。
+
+结论落地为：`--multi-ref-granular`（只保留粒度不同的成员）+ `--multi-ref 2`
+（边缘似然，约 1.6× 单步成本），与 `ctrl1`（同 init、同 epoch、无 multi-ref）
+做 A/B。**这是本条路线唯一有意义的形态**，直接开 `--multi-ref 4` 不加 granular
+只是把 38% 的无效监督放大。
 
 ### 6.4 已证伪——不要再做
 
@@ -954,6 +1006,8 @@ epoch 26 之后已见过拟合迹象（§6.2）。
 | **§3.1 风格分布** | `data_hi/labels_c150.jsonl` 与 `labels_extj.jsonl` 的文件名后缀统计 |
 | **§3.1 分风格准确率（val / Ext J）** | `tools/style_diag.py`（val，每族 60，beam 1）与 `temp/gen/tax600_s2k.jsonl`（Ext J 600 行） |
 | **§3.1 style1 分风格对照** | `tools/per_style_cmp.py temp/gen/tax600_s2k.jsonl temp/gen/tax600_style1.jsonl` |
+| **§6.3.1 multi-ref 的可写目标构成** | `temp/pool_stats.py --split extj`（4,298 个标签）与 `tools/multiref_headroom.py --n 200` |
+| **§6.3.1 上限 +1.3 点** | `tools/multiref_headroom.py` 的 `compounding estimate` 行，日志 `temp/gen/mr_headroom_extj.log` |
 | **§2.5 的 2×2 表与 0.7417** | `tools/metric_audit.py --dump temp/gen/tax600_s2k.jsonl`（`s2k_best` 前 600 行） |
 | **§2.5 单射检查（4405→4298）** | `tools/metric_audit.py --injective` |
 | **§6.5 错误分类表** | `tools/error_taxonomy.py --checkpoint temp/gen/s2k_best.pt --max-samples 600`，dump `temp/gen/tax600_s2k.jsonl` |

@@ -1,4 +1,4 @@
-"""Generative image -> IDS training with an Ext J hold-out.
+﻿"""Generative image -> IDS training with an Ext J hold-out.
 
 This is the only formulation that meets the requirement: the model *writes* the
 IDS string itself, so it can name characters that have no entry anywhere.  No
@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from model.model import IDSOCRModel
 from model.tokenizer import IDSTokenizer
 from tools.grammar_decode import IdsGrammar, constrained_beam
-from tools.target_set import same_glyph, target_set
+from tools.target_set import canonical_form, same_glyph, target_set
 
 EXTJ = (0x323B0, 0x3347F)
 
@@ -185,6 +185,7 @@ class TargetPool:
         max_len: int,
         pad_id: int,
         cache_path: Path | None = None,
+        granular_only: bool = False,
     ):
         labels: dict[str, list[str]] = {}
         for e in rows:
@@ -219,16 +220,54 @@ class TargetPool:
             cache_path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
 
         unk = tok._token_to_id.get("<UNK>", -1)
+        canon_memo: dict[str, str] = {}
+
+        def _canon(s: str) -> str:
+            got = canon_memo.get(s)
+            if got is None:
+                got = canon_memo[s] = canonical_form(s)
+            return got
+
         filtered: dict[str, list[str]] = {}
+        dropped_bracket = 0
+        dropped_dup = 0
+
+        def _key(s: str) -> str:
+            """Canonical form of what the model can actually *emit* for ``s``."""
+            enc = tok.encode(s, max_len=max_len)
+            return _canon(tok.decode(_trim_pad(enc, pad_id), strip_special=True))
+
         for lab, raw in labels.items():
             keep: list[str] = []
-            seen: set[str] = set()
+            seen_enc: set[tuple[int, ...]] = set()
+            lab_key = _key(lab)
             for v in [lab, *raw]:  # canonical label first, always expressible
                 if len(keep) >= cap:
                     break
-                if v in seen or not _expressible(tok, v, unk):
+                if not _expressible(tok, v, unk):
                     continue
-                seen.add(v)
+                # Dedup on the *encoded* sequence, before any other filter.  A
+                # variant suffix the tokenizer does not keep (``尸.`` -> ``尸``)
+                # encodes to the same ids as the plain form, so two different
+                # strings can be one target.  Deduping on strings instead left
+                # the pool counting the same ``p(t)`` twice -- and, worse,
+                # defeated ``--multi-ref-granular``: bracketing members were
+                # dropped first, so the suffix spellings that encode to exactly
+                # those members looked new and were kept.
+                enc = tuple(_trim_pad(tok.encode(v, max_len=max_len), pad_id))
+                if enc in seen_enc:
+                    dropped_dup += 1
+                    continue
+                seen_enc.add(enc)
+                if granular_only and v != lab and _key(v) == lab_key:
+                    # Same ink written with different bracketing.  Under
+                    # ``--canon-labels`` the training target is already the
+                    # normal form of exactly this class, and the metric cannot
+                    # distinguish the members -- so these slots would teach the
+                    # model a difference that earns nothing.  Measured: 38% of
+                    # the writable class is bracketing-only.
+                    dropped_bracket += 1
+                    continue
                 keep.append(v)
             filtered[lab] = keep
         distinct = sum(1 for v in filtered.values() if len(v) > 1)
@@ -237,6 +276,12 @@ class TargetPool:
             f"{distinct}/{len(filtered)} glyphs admit >1 writable description",
             flush=True,
         )
+        if dropped_dup:
+            print(f"  dropped {dropped_dup} members that encode identically to a kept one",
+                  flush=True)
+        if granular_only:
+            print(f"  granularity-only: dropped {dropped_bracket} bracketing-only candidates",
+                  flush=True)
 
         enc_cache: dict[str, list[list[int]]] = {}
         for lab, vs in filtered.items():
@@ -950,7 +995,12 @@ def main() -> None:
     ap.add_argument("--multi-ref", type=int, default=1,
                     help="--loss marginal only: how many equivalence-class members to sample per glyph")
     ap.add_argument("--multi-ref-cap", type=int, default=8,
-                    help="--loss marginal only: |T(x)|, writable descriptions kept per glyph")
+                    help="--multi-ref >1 only: |T(x)|, writable descriptions kept per glyph")
+    ap.add_argument("--multi-ref-granular", action="store_true",
+                    help="--multi-ref >1 only: keep only members that differ in *granularity* "
+                         "(a subtree written as a character, i.e. a different length), and drop "
+                         "the 39%% that differ only in bracketing -- which --canon-labels has "
+                         "already normalised away and the metric cannot see")
     ap.add_argument("--prefix-noise", type=float, default=0.0,
                     help="probability of replacing each decoder input token with a random one. "
                          "Teacher forcing gives the model a perfect prefix, so it never learns to "
@@ -1014,8 +1064,6 @@ def main() -> None:
         # Training on the normal form removes the obligation to guess which
         # bracketing we happened to store.  Evaluation keeps the original labels
         # and scores with the equivalence test, so nothing is made easier there.
-        from tools.target_set import canonical_form
-
         changed = 0
         for e in train_rows:
             c = canonical_form(e["ids"])
@@ -1057,6 +1105,7 @@ def main() -> None:
             args.max_seq_len,
             tok.pad_id,
             Path(args.save_dir) / "target_pool_cache.json",
+            granular_only=args.multi_ref_granular,
         )
         train_ds.pool = pool
         sizes = pool.count
