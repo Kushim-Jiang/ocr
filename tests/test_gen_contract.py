@@ -363,6 +363,28 @@ def test_granular_only_keeps_a_real_contraction():
     assert any(len(e) < len(label) for e in entries), entries
 
 
+def test_granular_members_are_never_longer_than_the_label():
+    """Otherwise the filter promotes deep expansions into the cap slots.
+
+    Dropping the bracketing members frees slots, and the next candidates in
+    shortest-first order can be *expansions* -- a smoke run ended up keeping
+    members of 27 tokens where the label had 14.  An alternative target can only
+    help by being no harder to generate, so length is a hard bound.
+    """
+    from model.tokenizer import IDSTokenizer
+    from tools.train_gen import TargetPool
+
+    label = "⿰木⿰又寸"
+    tok = IDSTokenizer.from_labels([label, "对", "权", "寸", "又", "木"])
+    pool = TargetPool([{"ids": label}], tok, cap=8, max_len=48, pad_id=tok.pad_id,
+                      granular_only=True)
+    base = len(pool.token[0][0])
+    assert all(len(e) <= base for e in pool.token[0]), [
+        tok.decode(e, strip_special=True) for e in pool.token[0]
+    ]
+
+
+
 
 # --- 6. the equivalence-aware structured loss -------------------------------
 def test_hinge_is_zero_once_the_gap_is_satisfied():

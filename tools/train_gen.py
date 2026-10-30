@@ -231,6 +231,7 @@ class TargetPool:
         filtered: dict[str, list[str]] = {}
         dropped_bracket = 0
         dropped_dup = 0
+        dropped_longer = 0
 
         def _key(s: str) -> str:
             """Canonical form of what the model can actually *emit* for ``s``."""
@@ -241,6 +242,7 @@ class TargetPool:
             keep: list[str] = []
             seen_enc: set[tuple[int, ...]] = set()
             lab_key = _key(lab)
+            lab_len = len(_trim_pad(tok.encode(lab, max_len=max_len), pad_id))
             for v in [lab, *raw]:  # canonical label first, always expressible
                 if len(keep) >= cap:
                     break
@@ -259,15 +261,26 @@ class TargetPool:
                     dropped_dup += 1
                     continue
                 seen_enc.add(enc)
-                if granular_only and v != lab and _key(v) == lab_key:
-                    # Same ink written with different bracketing.  Under
-                    # ``--canon-labels`` the training target is already the
-                    # normal form of exactly this class, and the metric cannot
-                    # distinguish the members -- so these slots would teach the
-                    # model a difference that earns nothing.  Measured: 38% of
-                    # the writable class is bracketing-only.
-                    dropped_bracket += 1
-                    continue
+                if granular_only and v != lab:
+                    if _key(v) == lab_key:
+                        # Same ink written with different bracketing.  Under
+                        # ``--canon-labels`` the training target is already the
+                        # normal form of exactly this class, and the metric
+                        # cannot distinguish the members -- so these slots would
+                        # teach a difference that earns nothing.  Measured: 38%
+                        # of the writable class is bracketing-only.
+                        dropped_bracket += 1
+                        continue
+                    if len(enc) > lab_len:
+                        # Longer than the stored label.  Dropping the bracketing
+                        # members promotes deeper *expansions* into the cap
+                        # slots, which is the opposite of the point: the only
+                        # way an alternative target can help is by being no
+                        # harder to generate, and generation cost grows with
+                        # sequence length.  Without this guard a smoke run kept
+                        # members of 27 tokens where the label had 14.
+                        dropped_longer += 1
+                        continue
                 keep.append(v)
             filtered[lab] = keep
         distinct = sum(1 for v in filtered.values() if len(v) > 1)
@@ -280,8 +293,8 @@ class TargetPool:
             print(f"  dropped {dropped_dup} members that encode identically to a kept one",
                   flush=True)
         if granular_only:
-            print(f"  granularity-only: dropped {dropped_bracket} bracketing-only candidates",
-                  flush=True)
+            print(f"  granularity-only: dropped {dropped_bracket} bracketing-only and "
+                  f"{dropped_longer} longer-than-label candidates", flush=True)
 
         enc_cache: dict[str, list[list[int]]] = {}
         for lab, vs in filtered.items():
@@ -997,10 +1010,12 @@ def main() -> None:
     ap.add_argument("--multi-ref-cap", type=int, default=8,
                     help="--multi-ref >1 only: |T(x)|, writable descriptions kept per glyph")
     ap.add_argument("--multi-ref-granular", action="store_true",
-                    help="--multi-ref >1 only: keep only members that differ in *granularity* "
-                         "(a subtree written as a character, i.e. a different length), and drop "
-                         "the 39%% that differ only in bracketing -- which --canon-labels has "
-                         "already normalised away and the metric cannot see")
+                    help="--multi-ref >1 only: keep only members that are a *different "
+                         "description* (a subtree written as a character) and are no longer "
+                         "than the stored label.  Drops the 38%% that differ only in "
+                         "bracketing, which --canon-labels has already normalised away and "
+                         "the metric cannot see, and the deeper expansions that would cost "
+                         "more positions to generate")
     ap.add_argument("--prefix-noise", type=float, default=0.0,
                     help="probability of replacing each decoder input token with a random one. "
                          "Teacher forcing gives the model a perfect prefix, so it never learns to "

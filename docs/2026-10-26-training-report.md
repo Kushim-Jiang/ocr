@@ -711,9 +711,16 @@ epoch 26 之后开始回落（0.7950 → 0.7800 → 0.7750），而 `fit` 仍在
 `marginal_loss` 的 `-log Σ_T p(t)` 把同一个目标算两遍（`|T|` 虚高、梯度被摊薄）；
 而且新的 `--multi-ref-granular` 会失效——先丢掉括号变体之后，那些编码到同一序列的
 后缀写法看起来是「新的」，于是又被收了回来。现在改成**先按编码去重、再判括号**
-（`test_pool_dedups_on_encoded_sequence_not_on_string`、两条 granular 测试）。
+（`test_pool_dedups_on_encoded_sequence_not_on_string`、三条 granular 测试）。
 
-结论落地为：`--multi-ref-granular`（只保留粒度不同的成员）+ `--multi-ref 2`
+`--multi-ref-granular` 还有第二个必要条件：**长度不得超过原标签**。丢掉括号成员会腾出
+cap 槽位，而按「最短优先」排下来的后续候选里混着**更深的展开式**——冒烟测试里
+`L=27`，而标签平均只有 14 token。替代目标唯一可能有用的情况是「不比原来更难生成」，
+所以长度是硬约束（`test_granular_members_are_never_longer_than_the_label`）。
+在 200 条真实标签上，这个过滤器把池从 mean 7.18 收到 **3.43**，并丢掉
+8 个括号成员 + **220 个更长候选**。
+
+结论落地为：`--multi-ref-granular`（只保留**粒度不同且不更长**的成员）+ `--multi-ref 2`
 （边缘似然，约 1.6× 单步成本），与 `ctrl1`（同 init、同 epoch、无 multi-ref）
 做 A/B。**这是本条路线唯一有意义的形态**，直接开 `--multi-ref 4` 不加 granular
 只是把 38% 的无效监督放大。
@@ -850,11 +857,13 @@ UNK 不可能性、缓存部分批次拒绝、编码器塌缩检测）、
 | `pos1_best` | `s2k` + `--enc-pos`，20 epoch | 0.7160 | 位置缺陷修好了，**但没涨点**（§4.6） |
 | `style1_best` | `s2k_best` + `--style-balance`，续训 4 epoch | **0.7335** | 涨 0.7 点，但**机制存疑**（§3.1） |
 | `ctrl1` | 同上但**不加** `--style-balance` | 正在跑 | 用来把「重加权」和「多训 4 epoch」分开 |
+| `ctrl1` e1 | 无 knob 的 4 epoch 对照 | e1 `EXT J 0.7250` | `style1` 同 epoch 是 0.7150，**对照反而更高**——风格重加权目前看不到收益 |
 
 脚本：[`../tools/run_pos1_watchdog.ps1`](../tools/run_pos1_watchdog.ps1)（`pos1`，
 带自动续跑，因为第一次启动时进程在 epoch 2 无 traceback 静默死亡）、
-[`../tools/run_style1.ps1`](../tools/run_style1.ps1)（`style1` 与 `ctrl1`，同一个脚本，
-`-NoStyleBalance` 即对照）。
+[`../tools/run_finetune.ps1`](../tools/run_finetune.ps1)
+（**一个脚本跑全部 A/B**：`ctrl1` 什么都不加、`style1` 加 `-StyleBalance`、
+`mr1` 加 `-MultiRef 2 -Granular`；三者的 init/调度/数据/词表完全一致）。
 
 ### 9.1 已完成：`s2k`，1024 token（2026-10-27 09:05 结束）
 
