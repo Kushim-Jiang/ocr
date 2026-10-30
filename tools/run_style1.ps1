@@ -19,7 +19,8 @@ param(
     [string]$Deadline = "2026-10-31T12:00:00",
     [int]$Epochs = 4,
     [string]$RunName = "style1",
-    [double]$StyleHi = 8.0
+    [double]$StyleHi = 8.0,
+    [switch]$NoStyleBalance
 )
 $ErrorActionPreference = "Stop"
 Set-Location d:\Github\ocr
@@ -44,11 +45,16 @@ while ((Get-Date) -lt $dl) {
         "--batch-size", "40", "--accum", "2", "--lr", "1e-4",
         "--epochs", "$Epochs", "--workers", "6",
         "--eval-every", "1", "--eval-samples", "200", "--beam", "4",
-        "--loss", "ce", "--canon-labels", "--style-balance", "--style-hi", "$StyleHi",
+        "--loss", "ce", "--canon-labels",
         "--seed", "11", "--run-name", $RunName, "--save-dir", "temp/gen",
         "--vocab", "temp/gen/s1_vocab.txt",
         "--deadline", $Deadline
     )
+    if (-not $NoStyleBalance) {
+        # Same run without this flag is the control: the extra epochs alone are
+        # an alternative explanation for any gain.
+        $targs += @("--style-balance", "--style-hi", "$StyleHi")
+    }
     if (Test-Path $last) {
         $targs += @("--resume", $last)
     } else {
