@@ -365,6 +365,20 @@ class TrimCollate:
         return default_collate([{**item, "tokens": item["tokens"][:longest]} for item in batch])
 
 
+def jitter_stroke_weight(x: torch.Tensor, p_thicken: float = 0.5) -> torch.Tensor:
+    """Randomly thicken or thin the ink by one pixel, keeping the size.
+
+    ``x`` is a normalised ``(1, H, W)`` tensor in [-1, 1] where ink is *dark*, so
+    a 3x3 max-pool expands the background and erodes the ink; the same pool on
+    ``-x`` thickens it.  Kept in the tensor domain (rather than as a PIL filter)
+    because it then runs on the worker's CPU tensor and needs no re-encode.
+    """
+    kernel = 3
+    if random.random() < p_thicken:
+        return -F.max_pool2d(-x.unsqueeze(0), kernel, stride=1, padding=1).squeeze(0)
+    return F.max_pool2d(x.unsqueeze(0), kernel, stride=1, padding=1).squeeze(0)
+
+
 class GlyphDS(Dataset):
     def __init__(
         self,
@@ -375,12 +389,22 @@ class GlyphDS(Dataset):
         max_len: int,
         train: bool,
         pool: TargetPool | None = None,
+        stroke_jitter: float = 0.0,
     ):
         self.rows = rows
         self.img_dir = img_dir
         self.tok = tokenizer
         self.max_len = max_len
         self.pool = pool
+        # Stroke-weight jitter.  The style families in this data differ most
+        # visibly in how heavy the strokes are (a Song face is thin, a Hei face is
+        # thick), and the measured gap is now *image* variation rather than
+        # character novelty: on res192, fit 0.9950 against in-domain 0.9400 for
+        # unseen images of seen characters, while Ext J 0.9250 is nearly at
+        # in-domain.  A one-pixel dilation or erosion is the cheapest way to make
+        # the encoder indifferent to that axis, and unlike the style reweighting
+        # experiment it changes the input rather than the sampling frequency.
+        self.stroke_jitter = stroke_jitter if train else 0.0
         if train:
             self.tf = transforms.Compose(
                 [
@@ -410,7 +434,10 @@ class GlyphDS(Dataset):
         e = self.rows[i]
         img = Image.open(self.img_dir / e["file"]).convert("L")
         ids = self.tok.encode(e["ids"], max_len=self.max_len)
-        item = {"image": self.tf(img), "tokens": torch.tensor(ids, dtype=torch.long), "index": i,
+        x = self.tf(img)
+        if self.stroke_jitter > 0.0 and random.random() < self.stroke_jitter:
+            x = jitter_stroke_weight(x)
+        item = {"image": x, "tokens": torch.tensor(ids, dtype=torch.long), "index": i,
                 "ids": e["ids"], "file": e["file"]}
         if self.pool is not None:
             p = self.pool
@@ -1017,12 +1044,16 @@ def main() -> None:
     ap.add_argument("--style-balance", action="store_true",
                     help="sample training rows so the glyph-style mix moves toward the holdout's "
                          "(Ext J is 43%% V/B against 6.6%% in training)")
-    ap.add_argument("--style-lo", type=float, default=0.3,
-                    help="floor on a style's sampling weight (keeps styles absent from the "
+    ap.add_argument("--style-lo", type=float, default=0.3,                    help="floor on a style's sampling weight (keeps styles absent from the "
                          "holdout in the mix)")
     ap.add_argument("--style-hi", type=float, default=4.0,
                     help="cap on a style's sampling weight (guard against over-fitting a "
                          "narrow subset)")
+    ap.add_argument("--stroke-jitter", type=float, default=0.0,
+                    help="probability of a one-pixel stroke-weight change per sample. The "
+                         "measured gap is image variation, not character novelty (fit 0.9950 "
+                         "vs in-domain 0.9400 vs Ext J 0.9250 at 192 px), and stroke weight is "
+                         "what separates the style families most visibly")
     ap.add_argument("--auto-stage2", action="store_true",
                     help="switch from CE to the margin loss automatically once top-K hit rate on the "
                          "training split exceeds --stage2-topk")
@@ -1165,7 +1196,8 @@ def main() -> None:
         tok.save_vocab(vocab_path)
         print(f"vocab {tok.vocab_size} -> {vocab_path}")
 
-    train_ds = GlyphDS(train_rows, root / "images", tok, args.image_size, args.max_seq_len, True)
+    train_ds = GlyphDS(train_rows, root / "images", tok, args.image_size, args.max_seq_len, True,
+                       stroke_jitter=args.stroke_jitter)
     va_ds = GlyphDS(
         val_rows[: args.eval_samples], root / "images", tok, args.image_size, args.max_seq_len, False
     )

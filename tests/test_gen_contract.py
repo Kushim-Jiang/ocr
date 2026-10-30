@@ -935,6 +935,26 @@ def test_init_partial_reinitialises_only_the_window_shaped_tensors(tmp_path):
     assert all(k.endswith("rp") or k.endswith("ri") or ".masks." in k for k in skipped), skipped
 
 
+def test_stroke_jitter_changes_weight_not_size():
+    """The augmentation must edit stroke weight and nothing else.
+
+    It exists because the remaining gap is image variation, not character novelty
+    (fit 0.9950 vs in-domain 0.9400 vs Ext J 0.9250 at 192 px), and stroke weight
+    is what separates the style families most visibly.  If it also changed the
+    size, the model would be trained on a different geometry than it is tested on.
+    """
+    from tools.train_gen import jitter_stroke_weight
+
+    x = torch.full((1, 9, 9), 1.0)
+    x[0, 4, 3:6] = -1.0  # a one-pixel ink stroke, ink is dark
+    thick = jitter_stroke_weight(x.clone(), p_thicken=1.0)
+    thin = jitter_stroke_weight(x.clone(), p_thicken=0.0)
+    assert thick.shape == x.shape and thin.shape == x.shape
+    assert int((thick < 0).sum()) > int((x < 0).sum())
+    assert int((thin < 0).sum()) < int((x < 0).sum())
+    assert float(thick.max()) <= 1.0 and float(thick.min()) >= -1.0
+
+
 def test_enc_window_survives_a_checkpoint_round_trip():
     """``--enc-window`` must reach the encoder *and* come back from the checkpoint.
 
