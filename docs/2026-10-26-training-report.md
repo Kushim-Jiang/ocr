@@ -251,7 +251,7 @@ train 255271  val 7895  extj 4405
 **28% 的训练算力花在 `J`/`P`/`H` 这三种 Ext J 里根本不出现的风格上，
 而 Ext J 的 43% 是训练里只占 6% 的 `V`/`B`。**
 
-这不是「不同的字难」——在**已见字的未见图**（`val`）上分风格测（`temp/style_diag.py`，
+这不是「不同的字难」——在**已见字的未见图**（`val`）上分风格测（`tools/style_diag.py`，
 每族 60 张，beam 1）：
 
 | 风格 | `val` `either` | Ext J `either`（前 600 行） |
@@ -952,8 +952,8 @@ epoch 26 之后已见过拟合迹象（§6.2）。
 | **§6.1 全集四模型对照** | `tools/eval_all.py`，4405 张、beam 4；日志 `temp/gen/full_eval_refs.log` / `full_eval_base.log` |
 | **`either` 全集（s2k 0.7262 / pos1 0.7160 / style1 0.7335）** | `tools/eval_all.py --models s2k_best,pos1_best`（`temp/gen/full_eval_pos1.log`）与 `--models style1_best`（`temp/gen/full_eval_style1.log`） |
 | **§3.1 风格分布** | `data_hi/labels_c150.jsonl` 与 `labels_extj.jsonl` 的文件名后缀统计 |
-| **§3.1 分风格准确率（val / Ext J）** | `temp/style_diag.py`（val，每族 60，beam 1）与 `temp/gen/tax600_s2k.jsonl`（Ext J 600 行） |
-| **§3.1 style1 分风格对照** | `temp/per_style_cmp.py temp/gen/tax600_s2k.jsonl temp/gen/tax600_style1.jsonl` |
+| **§3.1 分风格准确率（val / Ext J）** | `tools/style_diag.py`（val，每族 60，beam 1）与 `temp/gen/tax600_s2k.jsonl`（Ext J 600 行） |
+| **§3.1 style1 分风格对照** | `tools/per_style_cmp.py temp/gen/tax600_s2k.jsonl temp/gen/tax600_style1.jsonl` |
 | **§2.5 的 2×2 表与 0.7417** | `tools/metric_audit.py --dump temp/gen/tax600_s2k.jsonl`（`s2k_best` 前 600 行） |
 | **§2.5 单射检查（4405→4298）** | `tools/metric_audit.py --injective` |
 | **§6.5 错误分类表** | `tools/error_taxonomy.py --checkpoint temp/gen/s2k_best.pt --max-samples 600`，dump `temp/gen/tax600_s2k.jsonl` |
