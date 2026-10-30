@@ -27,6 +27,11 @@ param(
     [int]$MultiRef = 0,
     [switch]$Granular,
     [int]$MultiRefCap = 8,
+    [int]$EncWindow = 8,
+    [int]$ImageSize = 128,
+    [int]$BatchSize = 40,
+    [int]$Accum = 2,
+    [switch]$InitPartial,
     [string]$InitFrom = "temp/gen/s2k_best.pt"
 )
 $ErrorActionPreference = "Stop"
@@ -45,13 +50,14 @@ while ((Get-Date) -lt $dl) {
 
     $targs = @(
         "-m", "tools.train_gen",
-        "--data-root", "data_hi", "--image-size", "128", "--patch-size", "4",
+        "--data-root", "data_hi", "--image-size", "$ImageSize", "--patch-size", "4",
         "--enc-stages", "1", "--enc-depths", "6", "--enc-width", "256",
-        "--enc-window", "8",
+        "--enc-window", "$EncWindow",
         "--embed-dim", "256", "--dec-depth", "3", "--num-heads", "8",
-        "--batch-size", "40", "--accum", "2", "--lr", "$Lr",
+        "--batch-size", "$BatchSize", "--accum", "$Accum", "--lr", "$Lr",
         "--epochs", "$Epochs", "--workers", "6",
         "--eval-every", "1", "--eval-samples", "200", "--beam", "4",
+        "--amp", "bf16",
         "--loss", "ce", "--canon-labels",
         "--seed", "11", "--run-name", $RunName, "--save-dir", "temp/gen",
         "--vocab", "temp/gen/s1_vocab.txt",
@@ -66,6 +72,7 @@ while ((Get-Date) -lt $dl) {
         $targs += @("--resume", $last)
     } else {
         $targs += @("--init-from", $InitFrom)
+        if ($InitPartial) { $targs += "--init-partial" }
     }
 
     & .venv\Scripts\python.exe @targs *>> $log

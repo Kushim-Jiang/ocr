@@ -107,24 +107,46 @@ def weighted_shares(shares: dict[str, float], weights_by_style: dict[str, float]
     return {k: v / total for k, v in mass.items()}
 
 
-def load_weights_into(model, path: str, device) -> int:
+def load_weights_into(model, path: str, device, allow_shape_mismatch: bool = False) -> int:
     """Load parameters (not training state) from ``path`` into ``model``.
 
-    Every encoder and decoder parameter is independent of the image size: the
-    patch convolution, the window attention and its relative-position bias, and
-    the decoder all have fixed shapes, so a checkpoint trained at 256 memory
-    tokens loads unchanged into a 1024-token model.  That is what makes a warm
-    start at a higher resolution possible, and it is why ``--resume`` is the
+    Almost every parameter is independent of the image size: the patch
+    convolution and the decoder have fixed shapes, so a checkpoint trained at 256
+    memory tokens loads unchanged into a 1024-token model.  That is what makes a
+    warm start at a higher resolution possible, and it is why ``--resume`` is the
     wrong tool: resuming also restores the optimiser, scheduler, step and epoch
     of the *old* run.
 
-    Returns the number of tensors copied.  Raises when the checkpoint belongs to
-    a different architecture instead of silently leaving layers at their random
-    initialisation.
+    ``allow_shape_mismatch`` exists for the one class of parameters that does
+    depend on geometry: ``WAttn.rp`` and the shift masks are indexed by
+    ``window_size``, so changing ``--enc-window`` changes their shape.  Without
+    this, comparing windows means training from scratch -- twenty-plus epochs for
+    a question that ought to cost four.  Mismatched tensors are *skipped and
+    reported*, never silently kept at their random initialisation.
+
+    Returns the number of tensors copied.  Raises when the checkpoint belongs to a
+    different architecture instead of silently leaving layers uninitialised,
+    unless the caller has explicitly allowed the mismatch.
     """
     ck = torch.load(path, map_location=device, weights_only=False)
     state = ck.get("model_state_dict", ck)
+    own = model.state_dict()
+    skipped: list[str] = []
+    if allow_shape_mismatch:
+        keep = {}
+        for k, v in state.items():
+            if k in own and own[k].shape != v.shape:
+                skipped.append(f"{k} {tuple(v.shape)} -> {tuple(own[k].shape)}")
+                continue
+            keep[k] = v
+        state = keep
     missing, unexpected = model.load_state_dict(state, strict=False)
+    if skipped:
+        print(f"  shape-mismatched tensors re-initialised: {skipped}", flush=True)
+    if allow_shape_mismatch:
+        # A skipped tensor is legitimately "missing" from the loaded state; it is
+        # not evidence of a different architecture.
+        missing = [k for k in missing if k not in {s.split(" ")[0] for s in skipped}]
     if missing or unexpected:
         raise RuntimeError(
             f"{path} does not match this architecture: "
@@ -1047,6 +1069,11 @@ def main() -> None:
                          "step and epoch). Use this to warm-start a higher-resolution model: no "
                          "parameter depends on the memory-token grid, so a 256-token checkpoint "
                          "loads straight into a 1024-token model")
+    ap.add_argument("--init-partial", action="store_true",
+                    help="with --init-from: skip tensors whose *shape* differs instead of "
+                         "raising. Only the window-dependent ones differ (WAttn.rp, shift "
+                         "masks), so this is what makes an --enc-window comparison cost four "
+                         "epochs instead of twenty")
     ap.add_argument("--vocab", default="",
                     help="use this vocabulary file instead of rebuilding it from the training labels. "
                          "Required when resuming with --max-train, because a subset yields a smaller "
@@ -1243,7 +1270,8 @@ def main() -> None:
     if args.init_from:
         if args.resume:
             raise SystemExit("--init-from and --resume are exclusive: --resume already restores weights")
-        n = load_weights_into(model, args.init_from, device)
+        n = load_weights_into(model, args.init_from, device,
+                              allow_shape_mismatch=args.init_partial)
         print(f"initialised {n} tensors from {args.init_from}; optimiser/scheduler/epoch are fresh",
               flush=True)
 

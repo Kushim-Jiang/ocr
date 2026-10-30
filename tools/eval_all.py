@@ -1,4 +1,4 @@
-"""One evaluation loop, both reference strings: the only comparable Ext J table.
+﻿"""One evaluation loop, both reference strings: the only comparable Ext J table.
 
 Why this exists
 ---------------
@@ -125,7 +125,7 @@ def evaluate(
         rows = rows[:max_samples]
     gram = IdsGrammar(tok._id_to_token, tok.eos_id)
 
-    n = eq_raw = eq_rt = st_raw = b4_raw = b4_rt = tok_raw = either = 0
+    n = eq_raw = eq_rt = st_raw = b4_raw = b4_rt = tok_raw = either = b4_either = 0
     t0 = time.time()
     for images, golds in DataLoader(SimpleDS(rows, root / "images", size),
                                     batch_size=batch_size, num_workers=4):
@@ -149,6 +149,10 @@ def evaluate(
             either += sc["either"]
             b4_raw += any(t == gold or same_glyph(t, gold) for t in texts if t)
             b4_rt += any(t == rt or same_glyph(t, rt) for t in texts if t)
+            # The search ceiling: a perfect reranker can only pick from the beam.
+            # This bounds every decoder-side idea -- reranking, beam tricks, a
+            # verifier -- no matter how good the verifier is.
+            b4_either += any(score_sample(t, gold, tok, max_len)["either"] for t in texts if t)
     del model
     torch.cuda.empty_cache()
     return {
@@ -163,6 +167,7 @@ def evaluate(
         "strict_raw": st_raw / n,
         "beam4_raw": b4_raw / n,
         "beam4_rt": b4_rt / n,
+        "beam4_either": b4_either / n,
         "seconds": round(time.time() - t0),
     }
 
@@ -193,8 +198,8 @@ def main() -> None:
         raise SystemExit("no checkpoints matched")
 
     print(f"{'model':14s} {'epoch':>5s} {'n':>5s} {'gly_raw':>7s} {'gly_rt':>7s} "
-          f"{'tok_raw':>7s} {'either':>7s} {'st_raw':>7s} {'beam4_raw':>9s} "
-          f"{'beam4_rt':>9s} {'secs':>5s}", flush=True)
+          f"{'tok_raw':>7s} {'either':>7s} {'beam4_raw':>9s} {'beam4_rt':>9s} "
+          f"{'b4_either':>9s} {'secs':>5s}", flush=True)
     results = []
     for path in paths:
         r = evaluate(path, args.max_samples, args.beam, args.batch_size, device,
@@ -202,8 +207,8 @@ def main() -> None:
         results.append(r)
         print(f"{r['model']:14s} {r['epoch']!s:>5s} {r['n']:5d} {r['gly_raw']:7.4f} "
               f"{r['gly_rt']:7.4f} {r['tok_raw']:7.4f} {r['either']:7.4f} "
-              f"{r['strict_raw']:7.4f} {r['beam4_raw']:9.4f} "
-              f"{r['beam4_rt']:9.4f} {r['seconds']:5d}", flush=True)
+              f"{r['beam4_raw']:9.4f} {r['beam4_rt']:9.4f} "
+              f"{r['beam4_either']:9.4f} {r['seconds']:5d}", flush=True)
     if args.out:
         Path(args.out).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"-> {args.out}", flush=True)

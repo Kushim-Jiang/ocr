@@ -869,7 +869,6 @@ def test_weights_transfer_across_memory_token_counts(tmp_path):
 def test_init_from_rejects_a_different_architecture(tmp_path):
     """A mismatched checkpoint must fail loudly instead of leaving layers random."""
     from tools.train_gen import load_weights_into
-
     path = tmp_path / "small.pt"
     torch.save({"model_state_dict": _single_stage_model(32).state_dict()}, path)
 
@@ -891,6 +890,49 @@ def test_init_from_rejects_a_different_architecture(tmp_path):
     )
     with pytest.raises(RuntimeError, match="does not match this architecture"):
         load_weights_into(deeper, str(path), "cpu")
+
+
+def test_init_partial_reinitialises_only_the_window_shaped_tensors(tmp_path):
+    """Changing ``--enc-window`` must warm-start everything it can, and say so.
+
+    ``WAttn.rp`` and the shift masks are indexed by window size, so an
+    ``--enc-window 16`` run cannot load them from a window-8 checkpoint.  Without
+    ``--init-partial`` that means training from scratch -- twenty-plus epochs to
+    answer a question that should cost four.  The risk this test guards is the
+    opposite of convenience: skipping a tensor must be reported and must stay
+    limited to the geometry-dependent ones, or a real architecture mismatch would
+    slip through as a silent random initialisation.
+    """
+    from tools.train_gen import load_weights_into
+
+    def build(window: int) -> IDSOCRModel:
+        torch.manual_seed(0)
+        return IDSOCRModel(
+            vocab_size=32, bos_id=0, eos_id=1, pad_id=2, img_size=64, patch_size=4,
+            embed_dim=32, enc_width=32, enc_depths=(2,), enc_stages=1, dec_depth=1,
+            num_heads=4, max_seq_len=12, dropout=0.0, enc_window=window,
+        )
+
+    small, big = build(8), build(16)
+    path = tmp_path / "w8.pt"
+    torch.save({"model_state_dict": small.state_dict()}, path)
+
+    with pytest.raises(RuntimeError):
+        load_weights_into(big, str(path), "cpu")
+
+    n = load_weights_into(big, str(path), "cpu", allow_shape_mismatch=True)
+    assert 0 < n < len(small.state_dict())
+    shared = [
+        k for k, v in small.state_dict().items()
+        if k in big.state_dict() and big.state_dict()[k].shape == v.shape
+    ]
+    assert len(shared) == n
+    for k in shared:
+        assert torch.equal(small.state_dict()[k], big.state_dict()[k]), k
+    # The dropped ones are exactly the window-shaped tensors.
+    skipped = [k for k in small.state_dict() if k not in shared]
+    assert skipped, "the fixture no longer has window-dependent tensors"
+    assert all(k.endswith("rp") or k.endswith("ri") or ".masks." in k for k in skipped), skipped
 
 
 def test_enc_window_survives_a_checkpoint_round_trip():
