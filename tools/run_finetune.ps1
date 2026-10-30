@@ -33,6 +33,7 @@ param(
     [int]$Accum = 2,
     [int]$EvalSamples = 200,
     [int]$EvalBeam = 4,
+    [double]$StrokeJitter = 0.0,
     [switch]$InitPartial,
     [string]$InitFrom = "temp/gen/s2k_best.pt"
 )
@@ -72,6 +73,7 @@ while ((Get-Date) -lt $dl) {
         "--deadline", $Deadline
     )
     if ($StyleBalance) { $targs += @("--style-balance", "--style-hi", "$StyleHi") }
+    if ($StrokeJitter -gt 0) { $targs += @("--stroke-jitter", "$StrokeJitter") }
     if ($MultiRef -gt 1) {
         $targs += @("--multi-ref", "$MultiRef", "--multi-ref-cap", "$MultiRefCap")
         if ($Granular) { $targs += "--multi-ref-granular" }
