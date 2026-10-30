@@ -965,6 +965,13 @@ def main() -> None:
     ap.add_argument("--beam", type=int, default=5, help="Beam width used for the Ext J metric")
     ap.add_argument("--eval-every", type=int, default=1, help="Epochs between Ext J evaluations")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--amp", choices=["off", "bf16", "fp16"], default="bf16",
+                    help="mixed-precision training. Nothing else in this project has ever run "
+                         "outside fp32, which leaves the tensor cores idle; bf16 keeps fp32's "
+                         "exponent range so no loss scaling is needed. Evaluation stays fp32 so "
+                         "metrics remain comparable with every number in the report")
+    ap.add_argument("--tf32", action="store_true",
+                    help="allow TF32 for fp32 matmuls (on by default whenever --amp is active)")
     ap.add_argument("--save-dir", default="checkpoints")
     ap.add_argument("--run-name", default="gen_extj")
     ap.add_argument("--loss", choices=["ce", "marginal", "margin"], default="ce",
@@ -1055,6 +1062,34 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(args.seed)
     random.seed(args.seed)
+
+    # Mixed precision.  Nothing here was ever run in anything but fp32, which
+    # leaves the tensor cores of any post-Volta card idle: bf16 keeps fp32's
+    # exponent range, so it needs no loss scaling and no gradient clipping
+    # change, while halving the bytes moved and doubling matmul throughput.
+    # `--amp off` reproduces the historical numerics exactly.
+    amp_dtype = None
+    if args.amp != "off" and device.type == "cuda":
+        amp_dtype = torch.bfloat16 if args.amp == "bf16" else torch.float16
+        if amp_dtype is torch.bfloat16 and not torch.cuda.is_bf16_supported():
+            print("bf16 unsupported on this device; falling back to fp16", flush=True)
+            amp_dtype = torch.float16
+        # Matmuls below the autocast region (the logits cast, the loss) stay fp32.
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+    if args.tf32 and device.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+    print(f"device {device}  amp {args.amp if amp_dtype else 'off'}  tf32 {args.tf32}",
+          flush=True)
+
+    def autocast():
+        """Context for every forward pass: the model and the decoder both live here."""
+        if amp_dtype is None:
+            from contextlib import nullcontext
+
+            return nullcontext()
+        return torch.autocast(device_type="cuda", dtype=amp_dtype)
 
     rows = [json.loads(ln) for ln in (root / args.labels).read_text(encoding="utf-8").splitlines() if ln]
     # The whole point is generalisation to Ext J: keep it out of training entirely.
@@ -1308,12 +1343,13 @@ def main() -> None:
             if (nb % args.accum) == 0:
                 opt.zero_grad(set_to_none=True)
             if use_margin:
-                loss, st = _structured_step(
-                    model, images, batch["ids"], tok, device,
-                    cand_k=args.cand_k, margin=args.margin,
-                    cached=cand_cache.get(batch["file"]),
-                    diverse=args.cand_diverse,
-                )
+                with autocast():
+                    loss, st = _structured_step(
+                        model, images, batch["ids"], tok, device,
+                        cand_k=args.cand_k, margin=args.margin,
+                        cached=cand_cache.get(batch["file"]),
+                        diverse=args.cand_diverse,
+                    )
                 run_acc += st["accept_rate"]
                 run_nopos += st["no_positive"]
                 run_samp += images.shape[0]
@@ -1329,7 +1365,8 @@ def main() -> None:
                 hit |= tokens == tok.pad_id
                 draw = torch.randint(4, tok.vocab_size, inp.shape, device=device)
                 inp = torch.where(hit, draw, inp)
-                logits = model(images, inp, causal=False)
+                with autocast():
+                    logits = model(images, inp, causal=False)
                 loss = F.cross_entropy(
                     logits.reshape(-1, logits.size(-1)), tokens.reshape(-1),
                     ignore_index=tok.pad_id,
@@ -1353,16 +1390,19 @@ def main() -> None:
                     # model learns to hedge instead of to recover.  Its own mistakes
                     # are exactly the states it does visit.
                     with torch.no_grad():
-                        own = model(images, inp).argmax(dim=-1)
+                        with autocast():
+                            own = model(images, inp).argmax(dim=-1)
                     take = torch.rand(inp.shape, device=device) < args.sched_sample
                     take[:, 0] = False
                     inp = torch.where(take, own, inp)
-                logits = model(images, inp)
+                with autocast():
+                    logits = model(images, inp)
                 loss = F.cross_entropy(
                     logits.reshape(-1, logits.size(-1)), tgt.reshape(-1), ignore_index=tok.pad_id
                 )
             else:
-                loss = _marginal_step(model, pool, batch, images, tok, args.multi_ref, device)
+                with autocast():
+                    loss = _marginal_step(model, pool, batch, images, tok, args.multi_ref, device)
             # Gradient accumulation: scale by 1/accum so the accumulated gradient
             # equals the mean over the effective batch, then step only every
             # `accum` micro-batches.  This is what makes a large image size usable
