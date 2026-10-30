@@ -31,6 +31,8 @@ param(
     [int]$ImageSize = 128,
     [int]$BatchSize = 40,
     [int]$Accum = 2,
+    [int]$EvalSamples = 200,
+    [int]$EvalBeam = 4,
     [switch]$InitPartial,
     [string]$InitFrom = "temp/gen/s2k_best.pt"
 )
@@ -39,10 +41,16 @@ Set-Location d:\Github\ocr
 $env:PYTHONIOENCODING = "utf-8"
 $env:PYTHONUNBUFFERED = "1"
 
-$dl = [datetime]::Parse($Deadline)
+    $dl = [datetime]::Parse($Deadline)
 $log = "temp\gen\$RunName.log"
 $last = "temp/gen/${RunName}_last.pt"
 $attempt = 0
+
+# A native command writing to stderr (a Python traceback) must not terminate this
+# script: that is exactly the case the watchdog exists for.  Without this the
+# first non-zero exit killed the retry loop and the run was simply lost.
+$PSNativeCommandUseErrorActionPreference = $false
+$ErrorActionPreference = "Continue"
 
 while ((Get-Date) -lt $dl) {
     $attempt++
@@ -56,7 +64,7 @@ while ((Get-Date) -lt $dl) {
         "--embed-dim", "256", "--dec-depth", "3", "--num-heads", "8",
         "--batch-size", "$BatchSize", "--accum", "$Accum", "--lr", "$Lr",
         "--epochs", "$Epochs", "--workers", "6",
-        "--eval-every", "1", "--eval-samples", "200", "--beam", "4",
+        "--eval-every", "1", "--eval-samples", "$EvalSamples", "--beam", "$EvalBeam",
         "--amp", "bf16",
         "--loss", "ce", "--canon-labels",
         "--seed", "11", "--run-name", $RunName, "--save-dir", "temp/gen",

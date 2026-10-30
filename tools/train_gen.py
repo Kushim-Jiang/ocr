@@ -1480,6 +1480,23 @@ def main() -> None:
                 print(f"  e{epoch} {nb}/{len(active_loader)} loss {run/nb:.4f} "
                       f"lr {opt.param_groups[0]['lr']:.2e} ({time.time()-t0:.0f}s)", flush=True)
         print(f"epoch {epoch}: train loss {run/max(1,nb):.4f} ({time.time()-t0:.0f}s)", flush=True)
+        # Save before evaluating, not after.  A run of this size died twice at the
+        # transition into evaluation (no traceback, no OOM message), and the
+        # post-eval save meant the whole epoch was lost both times.  Weights that
+        # exist are worth more than a tidier save order.
+        torch.save(
+            {
+                "model_state_dict": model.state_dict(),
+                "vocab_size": tok.vocab_size,
+                "args": vars(args),
+                "epoch": epoch,
+                "step": step,
+                "best_equiv": best_equiv,
+                "optimizer": opt.state_dict(),
+                "scheduler": sched.state_dict(),
+            },
+            Path(args.save_dir) / f"{args.run_name}_last.pt",
+        )
         if use_margin:
             print(
                 f"  candidate accept rate {run_acc/max(1,nb):.4f}, "
