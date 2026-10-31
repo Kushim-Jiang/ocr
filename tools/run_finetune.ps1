@@ -34,6 +34,7 @@ param(
     [int]$EvalSamples = 200,
     [int]$EvalBeam = 4,
     [double]$StrokeJitter = 0.0,
+    [double]$CropAug = 0.0,
     [switch]$InitPartial,
     [string]$InitFrom = "temp/gen/s2k_best.pt"
 )
@@ -74,6 +75,7 @@ while ((Get-Date) -lt $dl) {
     )
     if ($StyleBalance) { $targs += @("--style-balance", "--style-hi", "$StyleHi") }
     if ($StrokeJitter -gt 0) { $targs += @("--stroke-jitter", "$StrokeJitter") }
+    if ($CropAug -gt 0) { $targs += @("--crop-aug", "$CropAug") }
     if ($MultiRef -gt 1) {
         $targs += @("--multi-ref", "$MultiRef", "--multi-ref-cap", "$MultiRefCap")
         if ($Granular) { $targs += "--multi-ref-granular" }

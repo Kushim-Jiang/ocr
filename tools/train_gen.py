@@ -31,18 +31,19 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 from torch.utils.data._utils.collate import default_collate
 from torchvision import transforms
-from PIL import Image
+from PIL import Image, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from model.model import IDSOCRModel
 from model.tokenizer import IDSTokenizer
-from tools.grammar_decode import IdsGrammar, constrained_beam
+from tools.grammar_decode import IDC_ARITY, IdsGrammar, constrained_beam
 from tools.target_set import canonical_form, same_glyph, target_set
 
 EXTJ = (0x323B0, 0x3347F)
@@ -379,6 +380,187 @@ def jitter_stroke_weight(x: torch.Tensor, p_thicken: float = 0.5) -> torch.Tenso
     return F.max_pool2d(x.unsqueeze(0), kernel, stride=1, padding=1).squeeze(0)
 
 
+CROP_OPS: dict[str, tuple[int, str]] = {
+    "⿰": (2, "h"),
+    "⿱": (2, "v"),
+    "⿲": (3, "h"),
+    "⿳": (3, "v"),
+}
+
+
+def _ids_atoms(s: str) -> list[str]:
+    """Split an IDS string into atoms.
+
+    An atom is one ``#(...)`` chain token, or one codepoint optionally followed by a
+    parameter group: the database writes operators such as ``⿻[1:]`` and
+    ``⿻[l,b]``, where the bracket is a modifier on the operator rather than a
+    separate symbol.  Splitting those off would make the operator unrecognisable
+    and silently drop 23% of the training set.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(s):
+        if s[i] == "#":
+            j = s.find(")", i)
+            if j < 0:
+                raise ValueError(f"unbalanced bracket token in {s!r}")
+            out.append(s[i : j + 1])
+            i = j + 1
+            continue
+        j = i + 1
+        if j < len(s) and s[j] == "[":
+            k = s.find("]", j)
+            if k < 0:
+                raise ValueError(f"unbalanced parameter group in {s!r}")
+            j = k + 1
+        out.append(s[i:j])
+        i = j
+    return out
+
+
+def _op_of(atom: str) -> str:
+    """The operator character of an atom, without any ``[...]`` parameter."""
+    return atom.split("[", 1)[0]
+
+
+def _expr_end(atoms: list[str], i: int) -> int | None:
+    """Index just past the IDS expression starting at ``i``, or None if malformed."""
+    if i >= len(atoms):
+        return None
+    n = 0 if atoms[i].startswith("#") else IDC_ARITY.get(_op_of(atoms[i]), 0)
+    if not n:
+        return i + 1
+    j = i + 1
+    for _ in range(n):
+        j = _expr_end(atoms, j)
+        if j is None:
+            return None
+    return j
+
+
+def split_top_operands(ids: str) -> tuple[str, list[str]] | None:
+    """``⿰口木`` -> ``("⿰", ["口", "木"])``, for the geometrically clean operators.
+
+    Only ⿰ ⿱ ⿲ ⿳ are accepted: those split the frame into halves or thirds with
+    no overlap, so a component's pixels can be cut out exactly.  The enclosing
+    operators (⿵ ⿴ ⿶ ⿷ ⿸ ⿹ ⿺) interleave two components in the same pixels, and
+    guessing a box there would supervise the model with a crop that does not
+    contain what its label says.  Returns None for anything else, including a
+    malformed string or trailing junk after the operands.
+    """
+    at = _ids_atoms(ids)
+    if not at or _op_of(at[0]) not in CROP_OPS:
+        return None
+    parts: list[str] = []
+    i = 1
+    for _ in range(CROP_OPS[_op_of(at[0])][0]):
+        j = _expr_end(at, i)
+        if j is None:
+            return None
+        parts.append("".join(at[i:j]))
+        i = j
+    if i != len(at):
+        return None
+    return _op_of(at[0]), parts
+
+
+def _seam(profile: "np.ndarray", target: int, radius: int) -> int:
+    """Index of the least-inked column/row near ``target``: the component boundary."""
+    lo = max(1, target - radius)
+    hi = min(len(profile) - 1, target + radius + 1)
+    if hi <= lo:
+        return target
+    return lo + int(np.argmin(profile[lo:hi]))
+
+
+def crop_operand(img: Image.Image, op: str, idx: int) -> Image.Image:
+    """Cut component ``idx`` out of a rendered glyph, upscaled to its own frame.
+
+    The point is resolution, not data volume: at 192 px a component of a
+    three-part glyph is about 64 px, so a stroke is 2-4 px wide, and that is the
+    measured error class -- the operator sequence is right in 38.6% of the misses
+    and the *leaves* are wrong.  Feeding the component alone at full input size
+    gives it the stroke resolution a whole glyph cannot have while staying the
+    same kind of image.
+
+    Boundaries are found from the ink profile rather than by cutting at 1/n of the
+    frame: components are not equally wide (in ⿰舌乚 the left part takes about
+    65%), so an equal cut chops a stroke in half and supervises the model with an
+    image its label does not describe.  IDS renders leave a white seam between
+    components, so the least-inked line near each expected boundary is the real
+    one.
+    """
+    n, axis = CROP_OPS[op]
+    ink = np.asarray(img.convert("L")) < 128
+    if not ink.any():
+        return img
+    if axis == "h":
+        profile = ink.sum(axis=0)
+        span = np.flatnonzero(profile)
+        lo, hi = int(span[0]), int(span[-1]) + 1
+        length = hi - lo
+    else:
+        profile = ink.sum(axis=1)
+        span = np.flatnonzero(profile)
+        lo, hi = int(span[0]), int(span[-1]) + 1
+        length = hi - lo
+    radius = max(1, int(length / n * 0.25))
+    edges = [lo]
+    for k in range(1, n):
+        edges.append(_seam(profile, lo + length * k // n, radius))
+    edges.append(hi)
+    a, b = edges[idx], edges[idx + 1]
+    if b <= a:
+        return img
+    box = (a, 0, b, img.size[1]) if axis == "h" else (0, a, img.size[0], b)
+    sub = img.crop(box)
+    # Tighten inside the slice so the component fills one axis of the frame; then
+    # pad to square with the background colour so the aspect ratio survives the
+    # resize to (size, size) instead of being stretched.
+    tight = ImageOps.invert(sub).getbbox()
+    if tight:
+        sub = sub.crop(tight)
+    if sub.size[0] == 0 or sub.size[1] == 0:
+        return img
+    side = max(sub.size)
+    canvas = Image.new(img.mode, (side, side), 255)
+    canvas.paste(sub, ((side - sub.size[0]) // 2, (side - sub.size[1]) // 2))
+    return canvas
+
+
+def expand_crop_rows(
+    rows: list[dict], tok, max_len: int, prob: float, seed: int = 0
+) -> list[dict]:
+    """Append component-crop rows, each supervised by the operand's own IDS.
+
+    Rows are added rather than substituted so the whole-glyph distribution is
+    untouched.  A row whose operand is not writable in the vocabulary is skipped:
+    the crop would then have no valid target.
+    """
+    if prob <= 0.0:
+        return rows
+    rng = random.Random(seed)
+    unk = tok._token_to_id.get("<UNK>", -1)
+    out: list[dict] = []
+    added = 0
+    for e in rows:
+        out.append(e)
+        if rng.random() >= prob:
+            continue
+        split = split_top_operands(e["ids"])
+        if split is None:
+            continue
+        op, parts = split
+        idx = rng.randrange(len(parts))
+        if unk in tok.encode(parts[idx], max_len=max_len):
+            continue
+        out.append({"file": e["file"], "ids": parts[idx], "crop": [op, idx]})
+        added += 1
+    print(f"crop augmentation: +{added} component rows "
+          f"({added / max(len(rows), 1):.2%} of the training set)", flush=True)
+    return out
+
+
 class GlyphDS(Dataset):
     def __init__(
         self,
@@ -433,6 +615,9 @@ class GlyphDS(Dataset):
     def __getitem__(self, i):
         e = self.rows[i]
         img = Image.open(self.img_dir / e["file"]).convert("L")
+        crop = e.get("crop")
+        if crop:
+            img = crop_operand(img, crop[0], crop[1])
         ids = self.tok.encode(e["ids"], max_len=self.max_len)
         x = self.tf(img)
         if self.stroke_jitter > 0.0 and random.random() < self.stroke_jitter:
@@ -1054,6 +1239,11 @@ def main() -> None:
                          "measured gap is image variation, not character novelty (fit 0.9950 "
                          "vs in-domain 0.9400 vs Ext J 0.9250 at 192 px), and stroke weight is "
                          "what separates the style families most visibly")
+    ap.add_argument("--crop-aug", type=float, default=0.0,
+                    help="probability that a training row also contributes a component-crop row, "
+                         "supervised by that component's own IDS. Targets the measured error class: "
+                         "38.6% of misses have the right operator sequence and wrong leaves, and at "
+                         "192 px a component of a three-part glyph has 2-4 px strokes")
     ap.add_argument("--auto-stage2", action="store_true",
                     help="switch from CE to the margin loss automatically once top-K hit rate on the "
                          "training split exceeds --stage2-topk")
@@ -1196,7 +1386,11 @@ def main() -> None:
         tok.save_vocab(vocab_path)
         print(f"vocab {tok.vocab_size} -> {vocab_path}")
 
-    train_ds = GlyphDS(train_rows, root / "images", tok, args.image_size, args.max_seq_len, True,
+    # Component-crop rows are appended *before* the target pool is built, so a crop
+    # is supervised through the same equivalence machinery as a whole glyph.  The
+    # evaluation datasets keep the unexpanded rows: they must score whole glyphs.
+    train_fit_rows = expand_crop_rows(train_rows, tok, args.max_seq_len, args.crop_aug)
+    train_ds = GlyphDS(train_fit_rows, root / "images", tok, args.image_size, args.max_seq_len, True,
                        stroke_jitter=args.stroke_jitter)
     va_ds = GlyphDS(
         val_rows[: args.eval_samples], root / "images", tok, args.image_size, args.max_seq_len, False
@@ -1208,7 +1402,7 @@ def main() -> None:
 
     if args.multi_ref > 1:
         pool = TargetPool(
-            train_rows,
+            train_fit_rows,
             tok,
             args.multi_ref_cap,
             args.max_seq_len,
