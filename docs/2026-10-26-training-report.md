@@ -1045,6 +1045,11 @@ cap 槽位，而按「最短优先」排下来的后续候选里混着**更深�
 实验：`crop1` —— 从 `res192_best` 热启动、192 px、`--crop-aug 0.5`（实际 +45.0% 行）、
 3 epoch、lr 1e-4、bf16。对照就是 `res192_best` 的同一批 200 行（`either` 0.8100）。
 
+**必须补的对照**：`crop1` 比 `res192_best` 多训了 3 个 epoch，所以即使涨点也无法归因。
+`style1` 就是栽在这一步（§3.1，对照同 epoch 反而更高，结论永久失效）。
+因此 `crop1` 结束后必须立刻跑 `ctrl2`：**除了没有 `--crop-aug` 之外完全相同**的 3 epoch。
+在 `ctrl2` 出来之前，`crop1` 的任何领先都只能记为「未归因」。
+
 ---
 
 ## 7. 已修复的缺陷清单
@@ -1310,6 +1315,31 @@ Ext J 有 gold 数据、人受训后能做、IDS 分解是机构业务本身—�
 
 可操作的路线（按预期收益排序）：**区域指针 / 递归缩放**（结构）→ **更高分辨率**
 （输入信息量）→ **部件级辅助监督**（loss）→ 风格与感受野（已有实验）。
+
+### 9.6 暂停点与今晚的续跑命令（2026-10-31 11:55）
+
+GPU 已按要求释放：`285 MiB / 6% / 8.56 W`（桌面合成器与动态壁纸的基线，无训练进程）。
+`crop1` 在 epoch 1 第 ~2,700/15,423 步被中止，**没有写出任何 checkpoint**
+（checkpoint 只在 epoch 边界保存），所以今晚是从 `res192_best` 重跑，不是续训。
+
+```powershell
+# 1) 裁剪增广（3 epoch × 15,423 步，约 67 min/epoch ≈ 3.4 h）
+.\tools\run_finetune.ps1 -RunName crop1 -ImageSize 192 -BatchSize 24 -Accum 2 `
+    -Epochs 3 -Lr 1e-4 -CropAug 0.5 -EvalSamples 60 -EvalBeam 2 `
+    -InitFrom temp/gen/res192_best.pt
+
+# 2) 对照：除 -CropAug 外完全相同（§6.8 的归因前提）
+.\tools\run_finetune.ps1 -RunName ctrl2 -ImageSize 192 -BatchSize 24 -Accum 2 `
+    -Epochs 3 -Lr 1e-4 -EvalSamples 60 -EvalBeam 2 `
+    -InitFrom temp/gen/res192_best.pt
+
+# 3) 可引用的数字：同一批 200 行，--batch-size 8（32 会换页，慢 5.5×）
+.venv\Scripts\python.exe -m tools.eval_all --models res192_best,crop1_best,ctrl2_best `
+    --eval-slice 200 --batch-size 8
+```
+
+判据：`crop1_best` 必须高于 **`ctrl2_best`** 才算裁剪增广有效；
+若只高于 `res192_best`，那就只是「多训了 3 个 epoch」。
 
 ---
 
