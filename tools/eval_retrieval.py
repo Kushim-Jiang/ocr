@@ -64,11 +64,36 @@ def encode_with_vocab(strings: list[str], vocab: dict[str, int], max_seq: int, l
     return texts, masks
 
 
+def candidate_list(root: Path, labels: str):
+    """Character inventory to discriminate among: ``(chars, ids, char -> index)``.
+
+    Only the text side is needed; the candidate images are never read.
+    """
+    chars: list[str] = []
+    ids: list[str] = []
+    index: dict[str, int] = {}
+    for ln in (root / labels).read_text(encoding="utf-8").splitlines():
+        if not ln:
+            continue
+        row = json.loads(ln)
+        char, ids_str = row.get("composed"), row.get("ids")
+        if char and ids_str and char not in index:
+            index[char] = len(chars)
+            chars.append(char)
+            ids.append(ids_str)
+    return chars, ids, index
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpts", nargs="+", default=["checkpoints/retrieval.pt"])
     ap.add_argument("--root", default="data_codecharts")
     ap.add_argument("--holdout-labels", default="labels_extj.jsonl")
+    ap.add_argument("--candidates", default="",
+                    help="labels file whose distinct characters form the candidate list "
+                         "(default: the holdout inventory, i.e. only Ext J). Pass "
+                         "labels.jsonl to discriminate among the full character set, "
+                         "which is the setting a closed-set classifier is scored in.")
     ap.add_argument("--cache", default="temp/retr")
     ap.add_argument("--sizes", nargs="*", type=int, default=None, help="Input size per checkpoint")
     ap.add_argument("--widths", nargs="*", type=int, default=None, help="Encoder width per checkpoint")
@@ -87,10 +112,21 @@ def main() -> None:
     root = Path(args.root)
     cache = Path(args.cache)
 
-    # Candidate list is shared: the Ext J inventory.
     _, ho_ci, ho_meta = build_index(root, args.holdout_labels, 80, cache / "extj_80.npy")
-    ho_text_strings = ho_meta["ids"]
-    truth = np.array(ho_ci)
+    if args.candidates:
+        cand_chars, cand_ids, cand_index = candidate_list(root, args.candidates)
+        gold_chars = [ho_meta["chars"][int(i)] for i in ho_ci]
+        missing = sorted({c for c in gold_chars if c not in cand_index})
+        if missing:
+            raise SystemExit(f"{len(missing)} holdout characters absent from {args.candidates}: {''.join(missing[:10])}")
+        truth = np.array([cand_index[c] for c in gold_chars])
+        ho_text_strings = cand_ids
+        print(f"candidates: {len(cand_chars)} characters from {args.candidates}")
+    else:
+        cand_chars, cand_ids = ho_meta["chars"], ho_meta["ids"]
+        truth = np.array(ho_ci)
+        ho_text_strings = cand_ids
+        print(f"candidates: {len(cand_chars)} characters from {args.holdout_labels} (holdout inventory)")
 
     tok = None
     texts = masks = None
@@ -138,10 +174,10 @@ def main() -> None:
     for i in fails[:25]:
         samples.append(
             {
-                "file": ho_meta["chars"][int(truth[i])],
-                "true_ids": ho_meta["ids"][int(truth[i])],
-                "pred_ids": ho_meta["ids"][int(topk_np[i, 0])],
-                "cands": [ho_meta["ids"][int(c)] for c in topk_np[i, :5]],
+                "file": cand_chars[int(truth[i])],
+                "true_ids": cand_ids[int(truth[i])],
+                "pred_ids": cand_ids[int(topk_np[i, 0])],
+                "cands": [cand_ids[int(c)] for c in topk_np[i, :5]],
                 "scores": [round(float(S[i, c]), 4) for c in topk_np[i, :5]],
             }
         )
