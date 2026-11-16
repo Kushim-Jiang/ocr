@@ -176,3 +176,26 @@ def test_mask_table_has_three_rows_cached_per_device():
     t2 = g.mask_table("cpu")
     assert t1 is t2
     assert t1.shape == (3, len(tokens))
+
+
+def test_transition_is_memoised_but_unchanged():
+    """The cache must not be observable: same input, same state, list or tuple.
+
+    ``advance`` is called once per hypothesis per step, so it is memoised; the
+    state had to become a tuple for that.  A caller may still pass a list.
+    """
+    g = IdsGrammar(ID2, EOS)
+    stack, depth = g.start(), 0
+    assert isinstance(stack, tuple)
+    first = g.advance(stack, depth, TID["\u2ff0"])
+    assert g.advance(stack, depth, TID["\u2ff0"]) == first
+    assert g.advance([1], 0, TID["\u2ff0"]) == first
+    assert first is not None and first[0] == (0, 2)
+
+
+def test_mask_type_is_a_pure_function_of_the_state():
+    g = IdsGrammar(ID2, EOS)
+    assert g.mask_type(g.start(), 0) == 2      # mid node: still expecting a child
+    assert g.mask_type((), 0) == 1             # complete tree
+    assert g.mask_type((1,), 1) == 0           # inside a bracket group
+    assert g.mask_type([1], 1) == 0

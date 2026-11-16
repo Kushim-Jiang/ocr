@@ -92,6 +92,9 @@ class IdsGrammar:
         self._open_mask[eos_id] = False
         self._node_mask = self.is_idc | self.is_leaf | self.is_param | self.is_br_open
         self._table: dict[str, torch.Tensor] = {}
+        self._adv: dict[tuple, tuple | None] = {}
+        self._mt: dict[tuple, int] = {}
+        self._MISS = object()
 
     @staticmethod
     def _is_node(tok: str) -> bool:
@@ -108,22 +111,37 @@ class IdsGrammar:
 
     # ── transitions ─────────────────────────────────────────────────────
     @staticmethod
-    def start() -> list[int]:
+    def start() -> tuple[int, ...]:
         """A virtual root still waiting for its one child."""
-        return [1]
+        return (1,)
 
     @staticmethod
-    def complete(stack: list[int], depth: int) -> bool:
+    def complete(stack, depth: int) -> bool:
         return depth == 0 and not stack
 
-    def advance(self, stack: list[int], depth: int, tid: int):
+    def advance(self, stack, depth: int, tid: int):
         """State after consuming *tid*, or ``None`` when *tid* is illegal.
 
         ``depth > 0`` means "inside a multi-token bracket group", i.e. inside a
         stroke chain.  Such a group is a single leaf, so the slot is claimed when
         the group *closes*, not when it opens -- until ``]`` arrives we cannot
         know whether the group is a real node or an empty ``[]``.
+
+        Memoised: a decoding step asks the same ``(stack, depth, token)`` for every
+        hypothesis, every step, so the transition is computed once and the state
+        is a tuple rather than a list so it can be a cache key without a copy.
         """
+        key = (stack if isinstance(stack, tuple) else tuple(stack), depth, tid)
+        hit = self._adv.get(key, self._MISS)
+        if hit is not self._MISS:
+            return hit
+        out = self._advance(key[0], depth, tid)
+        if len(self._adv) > 200_000:  # a long run over many distinct prefixes
+            self._adv.clear()
+        self._adv[key] = out
+        return out
+
+    def _advance(self, stack: tuple[int, ...], depth: int, tid: int):
         if depth > 0:
             if bool(self.is_br_close[tid]):
                 if not stack:  # a leaf with nowhere to go
@@ -132,7 +150,7 @@ class IdsGrammar:
                 new[-1] -= 1
                 while new and new[-1] == 0:
                     new.pop()
-                return new, 0
+                return tuple(new), 0
             if bool(self.is_inner[tid]):
                 return stack, depth
             return None
@@ -150,9 +168,9 @@ class IdsGrammar:
             new.append(int(self.arity[tid]))
         while new and new[-1] == 0:
             new.pop()
-        return new, 0
+        return tuple(new), 0
 
-    def mask_type(self, stack: list[int], depth: int) -> int:
+    def mask_type(self, stack, depth: int) -> int:
         """Which of the three masks applies.  ``<EOS>`` only when complete.
 
         Every reachable prefix is one of exactly three cases -- inside a bracket
@@ -161,11 +179,15 @@ class IdsGrammar:
         ``clone()`` B*beam times every decoding step, which made constrained
         decoding the bottleneck rather than the GPU.
         """
-        if depth > 0:
-            return 0
-        if not stack:
-            return 1
-        return 2
+        key = (stack if isinstance(stack, tuple) else tuple(stack), depth)
+        hit = self._mt.get(key)
+        if hit is not None:
+            return hit
+        out = 0 if depth > 0 else (1 if not key[0] else 2)
+        if len(self._mt) > 200_000:
+            self._mt.clear()
+        self._mt[key] = out
+        return out
 
     def mask(self, stack: list[int], depth: int, device) -> torch.Tensor:
         """Whether each token id may follow this prefix (``<EOS>`` iff complete)."""
@@ -263,6 +285,18 @@ def constrained_beam(
         if not alive.any():
             break
 
+        # A finished candidate already beats every hypothesis still open, so no
+        # further step can improve on it.  The comparison is conservative: an open
+        # hypothesis is charged the current prefix length as its normaliser while
+        # it will actually end longer, so the bound can only be too high, never too
+        # low.  Without this the search runs until the last stubborn hypothesis
+        # emits <EOS>, which is where most of the remaining steps went.
+        if all(len(done) >= beam for done in best_done):
+            alive_best = scores.view(B, beam).max(1).values / max(1.0, seq.shape[1] ** len_alpha)
+            if all(sorted((s for s, _ in done), reverse=True)[beam - 1] >= float(alive_best[b])
+                   for b, done in enumerate(best_done)):
+                break
+
         table = gram.mask_table(device)
         types = torch.tensor(
             [gram.mask_type(states[h], depths[h]) for h in range(B * beam)],
@@ -290,14 +324,17 @@ def constrained_beam(
         new_alive = torch.zeros(B * beam, dtype=torch.bool, device=device)
         valid = torch.zeros(B * beam, dtype=torch.bool, device=device)
 
-        finite = torch.isfinite(new_score).cpu().tolist()
-        tokens = new_seq[:, T].cpu().tolist()
-        srcs = src_idx.cpu().tolist()
+        packed = torch.stack(
+            [torch.isfinite(new_score).to(torch.long), new_seq[:, T], src_idx], dim=1
+        ).cpu().tolist()  # one device-to-host sync instead of three
+        new_states = [gram.start() for _ in range(B * beam)]
+        new_depths = [0] * (B * beam)
+        new_alive = torch.zeros(B * beam, dtype=torch.bool, device=device)
+        valid = torch.zeros(B * beam, dtype=torch.bool, device=device)
         for h in range(B * beam):
-            if not finite[h]:
+            finite, tid, src = packed[h]
+            if not finite:
                 continue
-            src = srcs[h]
-            tid = tokens[h]
             st = gram.advance(states[src], depths[src], tid)
             if st is None:
                 continue
