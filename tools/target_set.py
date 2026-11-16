@@ -443,12 +443,21 @@ def same_glyph(pred: str, gold: str, cap: int = 256) -> bool:
     similarity is only a fallback: it compares structure, so it cannot see that
     ``⿲木d又.寸`` and ``⿰木d对`` are the same glyph.
 
-    ``cap`` is the search radius on both sides.  Equivalence is a graph, not a
-    transitive closure, so this is an approximation; the radius is set well above
-    anything the model plausibly emits (it is trained on the 8 shortest forms).
+    ``tools.structure`` decides this with a total function (full dictionary
+    expansion plus axis re-association, no search radius).  It is sound but
+    incomplete -- it does not know the dictionary's variant-character mappings
+    (``木`` written through ``𬂛``) -- so a structural *mismatch* still falls
+    through to the BFS below, where ``cap`` is the radius on both sides.
     """
     if pred == gold:
         return True
+    try:
+        from tools.structure import same_structure
+
+        if same_structure(pred, gold):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
     try:
         if equivalent(pred, gold, cap):
             return True
