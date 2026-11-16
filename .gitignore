@@ -9,6 +9,10 @@ data/
 data_fonts/
 data_codecharts/
 data_hi/
+# Generated corpora (reproducible: tools/gen_font_glyphs.py, tools/gen_compose.py).
+# The images are 12 GB; only the generators and their audits belong in git.
+data_fonts384/
+data_compose*/
 checkpoints/
 
 # Testing

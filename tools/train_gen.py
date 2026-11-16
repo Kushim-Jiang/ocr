@@ -1,4 +1,4 @@
-﻿"""Generative image -> IDS training with an Ext J hold-out.
+"""Generative image -> IDS training with an Ext J hold-out.
 
 This is the only formulation that meets the requirement: the model *writes* the
 IDS string itself, so it can name characters that have no entry anywhere.  No
@@ -62,9 +62,19 @@ def style_tag(name: str) -> str:
     The codechart renders carry a per-source suffix (mainland G, Taiwan T, Japan
     J, Korea K, Vietnam V, ...), and the style families are not distributed the
     same way in the training corpus and in Ext J.
+
+    A row from ``--mix-labels`` is stored as ``images/<font>/<n>.png`` instead:
+    its style *is* the typeface, so the parent directory is the tag.  Without
+    this every font row would collapse into one anonymous ``?`` family and the
+    style diagnostic would report a mix that does not exist.
     """
     m = _STYLE_RE.search(name)
-    return m.group(1) if m else "?"
+    if m:
+        return m.group(1)
+    parts = name.replace("\\", "/").split("/")
+    if len(parts) >= 2:
+        return parts[-2]
+    return "?"
 
 
 def style_shares(rows: list[dict]) -> dict[str, float]:
@@ -118,6 +128,13 @@ def load_weights_into(model, path: str, device, allow_shape_mismatch: bool = Fal
     wrong tool: resuming also restores the optimiser, scheduler, step and epoch
     of the *old* run.
 
+    With ``allow_shape_mismatch`` (``--init-partial``) a parameter that is absent
+    from the checkpoint is treated like a shape change: it is reported and kept
+    at its own initialisation.  Without that, a warm start could not add a
+    parameter at all -- e.g. ``--enc-pos`` on a run trained without positions,
+    where the 2-D table simply does not exist in the old file but must start from
+    its initialisation rather than abort the run.
+
     ``allow_shape_mismatch`` exists for the one class of parameters that does
     depend on geometry: ``WAttn.rp`` and the shift masks are indexed by
     ``window_size``, so changing ``--enc-window`` changes their shape.  Without
@@ -146,8 +163,20 @@ def load_weights_into(model, path: str, device, allow_shape_mismatch: bool = Fal
         print(f"  shape-mismatched tensors re-initialised: {skipped}", flush=True)
     if allow_shape_mismatch:
         # A skipped tensor is legitimately "missing" from the loaded state; it is
-        # not evidence of a different architecture.
+        # not evidence of a different architecture.  A *new* parameter (absent
+        # from the checkpoint entirely) is the same situation, and is reported
+        # separately because "started from initialisation" is worth knowing.
         missing = [k for k in missing if k not in {s.split(" ")[0] for s in skipped}]
+        if missing:
+            print(f"  new tensors kept at initialisation: {sorted(missing)}", flush=True)
+            missing = []
+        if unexpected:
+            # The mirror case: a checkpoint may carry tensors this architecture does
+            # not have -- e.g. warm-starting the decoder plus a pretrained ViT means
+            # the whole Swin encoder in the old file is unexpected.  Refusing here
+            # would make `--enc-vit` impossible to warm-start at all.
+            print(f"  unused checkpoint tensors: {sorted(unexpected)}", flush=True)
+            unexpected = []
     if missing or unexpected:
         raise RuntimeError(
             f"{path} does not match this architecture: "
@@ -565,7 +594,7 @@ class GlyphDS(Dataset):
     def __init__(
         self,
         rows: list[dict],
-        img_dir: Path,
+        img_dir: Path | list[Path],
         tokenizer,
         size: int,
         max_len: int,
@@ -574,7 +603,12 @@ class GlyphDS(Dataset):
         stroke_jitter: float = 0.0,
     ):
         self.rows = rows
-        self.img_dir = img_dir
+        # One or more image roots.  The second root exists because the style-
+        # diversity set is rendered once into its own directory (``--extra-images``
+        # / ``--mix-labels``) instead of being copied next to the codecharts: 600k
+        # images are several GB, and a copy would also make "which corpus is this
+        # row from" unanswerable.
+        self.img_dirs = [img_dir] if isinstance(img_dir, (str, Path)) else list(img_dir)
         self.tok = tokenizer
         self.max_len = max_len
         self.pool = pool
@@ -614,7 +648,14 @@ class GlyphDS(Dataset):
 
     def __getitem__(self, i):
         e = self.rows[i]
-        img = Image.open(self.img_dir / e["file"]).convert("L")
+        img = None
+        for root in self.img_dirs:
+            path = root / e["file"]
+            if path.exists():
+                img = Image.open(path).convert("L")
+                break
+        if img is None:
+            raise FileNotFoundError(f"{e['file']} not found under {[str(d) for d in self.img_dirs]}")
         crop = e.get("crop")
         if crop:
             img = crop_operand(img, crop[0], crop[1])
@@ -1214,6 +1255,9 @@ def main() -> None:
                          "576 (measured). Applied to a model trained without it, pooling by 2 "
                          "costs 0.33 points of vs_char, so it belongs here rather than in the "
                          "evaluator")
+    ap.add_argument("--enc-vit", action="store_true",
+                    help="use a pretrained ImageNet-21k ViT-S/16 encoder (25 M params, 196 memory tokens) "
+                         "instead of the from-scratch Swin; --image-size must be 224 and --patch-size 16")
     ap.add_argument("--enc-pos", action="store_true",
                     help="add an absolute 2-D positional vector to each memory token. Without it "
                          "the encoder output is position-invariant AS A MULTISET: the decoder's "
@@ -1287,6 +1331,17 @@ def main() -> None:
                          "supervised by that component's own IDS. Targets the measured error class: "
                          "38.6% of misses have the right operator sequence and wrong leaves, and at "
                          "192 px a component of a three-part glyph has 2-4 px strokes")
+    ap.add_argument("--mix-labels", default="",
+                    help="comma-separated extra label files appended to the training set. Their "
+                         "``file`` paths are resolved under --extra-images, which is how the "
+                         "style-diversity renders (tools/gen_font_glyphs.py) are mixed in without "
+                         "copying 600k images next to the codecharts")
+    ap.add_argument("--mix-rows", type=int, default=0,
+                    help="how many rows to keep from --mix-labels (0 = all). Sampling is seeded, so "
+                         "two runs that name the same number see the same subset")
+    ap.add_argument("--extra-images", default="",
+                    help="comma-separated data roots searched after <data-root>/images when opening "
+                         "an image; used together with --mix-labels")
     ap.add_argument("--auto-stage2", action="store_true",
                     help="switch from CE to the margin loss automatically once top-K hit rate on the "
                          "training split exceeds --stage2-topk")
@@ -1391,6 +1446,32 @@ def main() -> None:
     val_rows = train_rows[int(len(train_rows) * 0.97) :]
     train_rows = train_rows[: int(len(train_rows) * 0.97)]
 
+    # Style-diversity rows.  They are *added* to the codechart corpus rather than
+    # replacing it: the codecharts are the only renders that share a source with
+    # the holdout, so they stay, and the fonts add shape variation of the same
+    # components.  Ext J characters are dropped here for the same reason they are
+    # dropped above -- the holdout is 4,298 unseen characters, and a font render
+    # of one of them would be exactly the exposure the audit exists to catch.
+    mix_rows: list[dict] = []
+    if args.mix_labels:
+        pool_rows: list[dict] = []
+        for spec in args.mix_labels.split(","):
+            spec = spec.strip()
+            if spec:
+                pool_rows += [
+                    json.loads(ln) for ln in Path(spec).read_text(encoding="utf-8").splitlines() if ln
+                ]
+        pool_rows = [
+            e for e in pool_rows if e.get("ids") and e.get("composed") and not is_extj(e["composed"])
+        ]
+        random.Random(args.seed + 1).shuffle(pool_rows)
+        mix_rows = pool_rows[: args.mix_rows] if args.mix_rows else pool_rows
+        print(
+            f"mix: {len(mix_rows)} rows from {args.mix_labels} (pool {len(pool_rows)}, "
+            f"{len(mix_rows) / max(len(train_rows), 1):.2%} of the codechart rows)",
+            flush=True,
+        )
+
     hold_rows = [
         json.loads(ln)
         for ln in (root / args.holdout_labels).read_text(encoding="utf-8").splitlines()
@@ -1413,8 +1494,27 @@ def main() -> None:
                 changed += 1
         for e in val_rows:
             e["ids"] = canonical_form(e["ids"])
+        for e in mix_rows:
+            e["ids"] = canonical_form(e["ids"])
         print(f"canonical labels: rewrote {changed}/{len(train_rows)} training labels", flush=True)
-    print(f"train {len(train_rows)}  val {len(val_rows)}  extj {len(hold_rows)}")
+    # The fonts are added *after* --max-train has taken its slice of the codechart
+    # corpus, so the two corpora are specified independently: the size of the
+    # style set cannot silently shrink the in-domain set.
+    n_codechart = len(train_rows)
+    train_rows = train_rows + mix_rows
+    print(f"train {len(train_rows)} ({n_codechart} codechart + {len(mix_rows)} style)  "
+          f"val {len(val_rows)}  extj {len(hold_rows)}")
+
+    # Every image root, in resolution order: the codechart corpus first, then
+    # whatever --extra-images names.  Paths in ``--mix-labels`` are relative to
+    # their own root, so a font row and a chart row stay distinguishable.
+    img_dirs = [root / "images"]
+    for spec in args.extra_images.split(","):
+        spec = spec.strip()
+        if spec:
+            img_dirs.append(Path(spec))
+    if len(img_dirs) > 1:
+        print(f"image roots: {[str(p) for p in img_dirs]}", flush=True)
 
     tok = IDSTokenizer.from_labels(e["ids"] for e in train_rows)
     vocab_path = Path(args.save_dir) / f"{args.run_name}_vocab.txt"
@@ -1433,15 +1533,15 @@ def main() -> None:
     # is supervised through the same equivalence machinery as a whole glyph.  The
     # evaluation datasets keep the unexpanded rows: they must score whole glyphs.
     train_fit_rows = expand_crop_rows(train_rows, tok, args.max_seq_len, args.crop_aug)
-    train_ds = GlyphDS(train_fit_rows, root / "images", tok, args.image_size, args.max_seq_len, True,
+    train_ds = GlyphDS(train_fit_rows, img_dirs, tok, args.image_size, args.max_seq_len, True,
                        stroke_jitter=args.stroke_jitter)
     va_ds = GlyphDS(
-        val_rows[: args.eval_samples], root / "images", tok, args.image_size, args.max_seq_len, False
+        val_rows[: args.eval_samples], img_dirs, tok, args.image_size, args.max_seq_len, False
     )
     tr_ds = GlyphDS(
-        train_rows[: args.eval_samples], root / "images", tok, args.image_size, args.max_seq_len, False
+        train_rows[: args.eval_samples], img_dirs, tok, args.image_size, args.max_seq_len, False
     )
-    ho_ds = GlyphDS(hold_rows[: args.eval_samples], root / "images", tok, args.image_size, args.max_seq_len, False)
+    ho_ds = GlyphDS(hold_rows[: args.eval_samples], img_dirs, tok, args.image_size, args.max_seq_len, False)
 
     if args.multi_ref > 1:
         pool = TargetPool(
@@ -1491,7 +1591,7 @@ def main() -> None:
     if args.cand_cache and args.cand_refresh_rows:
         rows_s2 = train_rows[: args.cand_refresh_rows]
         if len(rows_s2) >= args.batch_size:
-            ds_s2 = GlyphDS(rows_s2, root / "images", tok, args.image_size, args.max_seq_len, True)
+            ds_s2 = GlyphDS(rows_s2, img_dirs, tok, args.image_size, args.max_seq_len, True)
             stage2_loader = DataLoader(
                 ds_s2, batch_size=args.batch_size, shuffle=True, num_workers=args.workers,
                 drop_last=True, pin_memory=True, persistent_workers=args.workers > 0,
@@ -1529,6 +1629,7 @@ def main() -> None:
         dropout=args.dropout,
         enc_window=args.enc_window,
         enc_pos=args.enc_pos,
+        enc_vit=args.enc_vit,
     ).to(device)
     # Record the resolved architecture so a checkpoint always rebuilds as itself.
     args.enc_depths = list(model.enc_depths)
@@ -1621,7 +1722,7 @@ def main() -> None:
                 st = cand_cache.refresh(
                     model,
                     train_rows[: args.cand_refresh_rows],
-                    root / "images",
+                    img_dirs,
                     tok,
                     device,
                     args.cand_k,

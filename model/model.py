@@ -55,6 +55,7 @@ def model_kwargs_from_checkpoint(ck: dict) -> dict:
         "enc_stages": ca.get("enc_stages"),
         "enc_window": ca.get("enc_window", 8),
         "enc_pos": ca.get("enc_pos", False),
+        "enc_vit": ca.get("enc_vit", False),
     }
 
 
@@ -80,24 +81,36 @@ class IDSOCRModel(nn.Module):
         enc_stages: int | None = None,
         enc_window: int = 8,
         enc_pos: bool = False,
+        enc_vit: bool = False,
     ):
         super().__init__()
         self.bos_id = bos_id
         self.eos_id = eos_id
         self.pad_id = pad_id
 
-        self.encoder = SwinEncoder(
-            img_size=img_size,
-            patch_size=patch_size,
-            in_chans=1,
-            embed_dim=enc_width,  # Swin base dim; was hard-coded at 128
-            depths=_resolve_depths(enc_depth, enc_depths),
-            out_dim=embed_dim,
-            drop=dropout,
-            stages=enc_stages,
-            ws=enc_window,
-            pos_embed=enc_pos,
-        )
+        if enc_vit:
+            # A pretrained ImageNet-21k ViT-S/16.  It carries its own absolute
+            # position embeddings, so `enc_pos` is irrelevant here (and recorded as
+            # True below so that any tool reading the checkpoint knows the model is
+            # position-aware).
+            from model.vit_enc import TimmViTEncoder
+
+            self.encoder = TimmViTEncoder(out_dim=embed_dim, img_size=img_size, drop=dropout)
+            self.enc_pos_effective = True
+        else:
+            self.encoder = SwinEncoder(
+                img_size=img_size,
+                patch_size=patch_size,
+                in_chans=1,
+                embed_dim=enc_width,  # Swin base dim; was hard-coded at 128
+                depths=_resolve_depths(enc_depth, enc_depths),
+                out_dim=embed_dim,
+                drop=dropout,
+                stages=enc_stages,
+                ws=enc_window,
+                pos_embed=enc_pos,
+            )
+            self.enc_pos_effective = enc_pos
         self.enc_depths = self.encoder.depths
 
         self.decoder = TransformerDecoder(

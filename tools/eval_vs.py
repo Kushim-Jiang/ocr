@@ -1,0 +1,173 @@
+"""One ruler for every system we compare against: ``vs_char`` and ``vs_ids``.
+
+Why a second evaluation script
+------------------------------
+``tools/eval_all.py`` scores a prediction against the *stored label* with four
+string-level verdicts, which is the right tool inside a training run but the
+wrong one for a cross-system table: GlyphStudio answers with a character
+decomposition and we answer with enhanced IDS (stroke programs), so the two
+strings are never equal even when they describe the same glyph.
+``temp/gs/compare_systems.py`` fixed that by normalising through
+``tools.structure.Normalizer``, and this script makes the same ruler a
+first-class tool instead of a ``temp/`` script:
+
+    ``vs_char``  the prediction describes the gold character
+    ``vs_ids``   the prediction describes the gold label
+
+``vs_ids`` is the column that can be compared with GlyphStudio 0.7432 and
+han2ids 0.6218, because it does not reward a dialect: the gold label is one
+legal writing of the gold character and no system can score above
+``vs_char``.
+
+Input resolution is part of the measurement
+-------------------------------------------
+The stored holdout images exist at 128 px (``data_codecharts/images``) and at
+384 px (``data_hi/images``, re-rendered from the same SVG paths).  A model
+trained at 192 px sees a downscaled holdout if it is fed the 128 px file, and
+that difference is not noise: ``--source lo`` reproduces the historical 0.6983
+row, ``--source hi`` is what a fair comparison against a 224 px system should
+look at.  The flag is recorded in the output so a number can never travel
+without its source.
+
+Usage
+-----
+    python -m tools.eval_vs --ckpt temp/gen/res192_best.pt --n 0
+    python -m tools.eval_vs --ckpt temp/gen/crop2_best.pt --n 600 --out temp/gen/crop2_vs.json
+    python -m tools.eval_vs --ckpt temp/gen/crop2_best.pt --n 600 --source lo
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from model.model import IDSOCRModel, model_kwargs_from_checkpoint
+from model.tokenizer import IDSTokenizer
+from tools.grammar_decode import IdsGrammar, constrained_beam
+from tools.structure import Normalizer
+
+
+ROOTS = {"hi": Path("data_hi"), "lo": Path("data_codecharts")}
+
+
+def vocab_for(ckpt: Path) -> Path:
+    run = ckpt.stem.rsplit("_", 1)[0]
+    for cand in (f"{run}_vocab.txt", "s1_vocab.txt"):
+        path = ckpt.parent / cand
+        if path.exists():
+            return path
+    raise SystemExit(f"no vocabulary for {ckpt.name}")
+
+
+def pool_memory(mem: torch.Tensor, k: int) -> torch.Tensor:
+    if k < 2:
+        return mem
+    side = int(round(mem.shape[1] ** 0.5))
+    if side * side != mem.shape[1] or side % k:
+        return mem
+    grid = mem.transpose(1, 2).reshape(mem.shape[0], mem.shape[2], side, side)
+    return torch.nn.functional.avg_pool2d(grid, k).flatten(2).transpose(1, 2)
+
+
+@torch.no_grad()
+def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_pool, len_alpha=0.0):
+    out = []
+    for s in range(0, len(images), batch):
+        chunk = images[s : s + batch]
+        xb = torch.stack(
+            [
+                torch.from_numpy(
+                    np.asarray(im.convert("L").resize((size, size), Image.BILINEAR), dtype=np.float32
+                    ) / 127.5 - 1.0
+                )[None]
+                for im in chunk
+            ]
+        ).to(device)
+        seqs = constrained_beam(
+            model, xb, tok._id_to_token, tok.bos_id, tok.eos_id, beam=beam, max_len=max_len,
+            grammar=gram, return_n=beam, len_alpha=len_alpha,
+            memory=pool_memory(model.encoder(xb), mem_pool),
+        )
+        for e in seqs:
+            if e and isinstance(e[0], int):
+                e = [e]
+            out.append([tok.decode(c, strip_special=True) for c in (e or [])])
+    return out
+
+
+def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ckpt", required=True)
+    ap.add_argument("--n", type=int, default=600, help="0 = the full 4,405 holdout")
+    ap.add_argument("--source", choices=["hi", "lo"], default="hi")
+    ap.add_argument("--beam", type=int, default=4)
+    ap.add_argument("--batch", type=int, default=6)
+    ap.add_argument("--len-alpha", type=float, default=0.0,
+                    help="beam length normalisation: score / len**alpha (0 = raw log-prob)")
+    ap.add_argument("--out", default="", help="write per-row predictions as JSON here")
+    args = ap.parse_args()
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    ckpt = Path(args.ckpt)
+    ck = torch.load(ckpt, map_location=device, weights_only=False)
+    a = ck.get("args") or {}
+    tok = IDSTokenizer.load_vocab(vocab_for(ckpt))
+    model = IDSOCRModel(
+        vocab_size=tok.vocab_size, bos_id=tok.bos_id, eos_id=tok.eos_id, pad_id=tok.pad_id,
+        **model_kwargs_from_checkpoint(ck),
+    ).to(device).eval()
+    model.load_state_dict(ck["model_state_dict"])
+
+    size = a.get("image_size", 128)
+    max_len = a.get("max_seq_len", 96)
+    mem_pool = int(a.get("mem_pool", 1) or 1)
+    root = ROOTS[args.source]
+    rows = [json.loads(l) for l in (root / "labels_extj.jsonl").read_text(encoding="utf-8").splitlines() if l]
+    if args.n:
+        rows = rows[: args.n]
+    images = [Image.open(root / "images" / r["file"]) for r in rows]
+    gram = IdsGrammar(tok._id_to_token, tok.eos_id)
+    norm = Normalizer.with_labels(root / "labels_extj.jsonl")
+
+    t0 = time.time()
+    preds = predict(model, tok, gram, images, size, max_len, args.beam, args.batch, device,
+                    mem_pool, len_alpha=args.len_alpha)
+
+    hits_char = hits_ids = hits_exact = hits_any_char = hits_any_ids = 0
+    dump = []
+    for r, cands in zip(rows, preds):
+        pred = cands[0] if cands else ""
+        c = bool(pred) and bool(norm.same(pred, r["composed"]))
+        i = bool(pred) and bool(norm.same(pred, r["ids"]))
+        hits_char += c
+        hits_ids += i
+        hits_exact += pred == r["ids"]
+        hits_any_char += any(norm.same(p, r["composed"]) for p in cands if p)
+        hits_any_ids += any(norm.same(p, r["ids"]) for p in cands if p)
+        dump.append({"file": r["file"], "gold": r["ids"], "composed": r["composed"],
+                     "pred": pred, "cands": cands, "vs_char": c, "vs_ids": i})
+    n = len(rows)
+    print(
+        f"{ckpt.stem}  src={args.source}  px={size}  beam={args.beam}  n={n}  "
+        f"vs_char={hits_char / n:.4f}  vs_ids={hits_ids / n:.4f}  exact={hits_exact / n:.4f}  "
+        f"any_char={hits_any_char / n:.4f}  any_ids={hits_any_ids / n:.4f}  "
+        f"({time.time() - t0:.0f}s)",
+        flush=True,
+    )
+    if args.out:
+        Path(args.out).write_text(json.dumps(dump, ensure_ascii=False), encoding="utf-8")
+        print(f"-> {args.out}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

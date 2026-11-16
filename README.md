@@ -243,6 +243,58 @@ all dictionary paths, siblings under one axis re-associate (`⿰木⿰日月` =
 .venv\Scripts\python.exe -m pytest tests -q
 ```
 
+### Measuring against other systems
+
+`vs_char` ("does the answer describe the gold character") and `vs_ids` ("does it
+describe the gold label") are the only two columns that mean the same thing across
+dialects, so they are produced by one tool rather than by each comparison script:
+
+```bash
+# full 4,405-row holdout; --source hi/lo records which raster the images came from
+.venv\Scripts\python.exe -m tools.eval_vs --ckpt temp/gen/vit3_best.pt --n 0 --source lo
+
+# one command for the whole battery: accuracy, arrangement, open vocabulary, speed
+powershell -File tools/run_final_battery.ps1 -Ckpt temp/gen/vit3_best.pt -Name vit3
+```
+
+Two checks exist because a closed-vocabulary reader can look strong by recognising
+characters it has seen:
+
+| Question | Tool |
+| -------- | ---- |
+| Can it describe a glyph that is **not a character**? | [`tools/open_vocab_probe.py`](tools/open_vocab_probe.py) — runs both systems on counterfactual compositions and scores the descriptions |
+| Is the checkpoint's accuracy coming from its training exposure? | filter by `is_extj` in [`tools/train_gen.py`](tools/train_gen.py); the holdout characters never enter training, and `--mix-labels` rows are filtered the same way |
+
+### Two data sources that are not the code charts
+
+Both are generated once into their own directory and mixed in at train time
+(`--mix-labels` / `--extra-images`), so the compiled fonts never enter git:
+
+```bash
+# 40 real typefaces x 20k characters at the measured 0.708 frame coverage (HISTORY 5.21.3)
+.venv\Scripts\python.exe -m tools.gen_font_glyphs --out-dir data_fonts384 --workers 10
+.venv\Scripts\python.exe -m tools.font_audit --out temp/gen/font_audit.json
+
+# counterfactual compositions: real parts in arrangements that are not characters
+.venv\Scripts\python.exe -m tools.gen_compose --count 150000 --out-dir data_compose
+```
+
+### Pretrained encoder
+
+`--enc-vit` swaps the from-scratch Swin encoder for an ImageNet-21k ViT-S/16, which
+is what finally gives the model absolute position (arrangement readout `keeps`
+0.775 → 0.000) at 1/5 of the decode cost. Weights come from
+`vit_small_patch16_224.augreg_in21k_ft_in1k`; if `huggingface.co` is unreachable,
+set `HF_ENDPOINT=https://hf-mirror.com` before the first run.
+
+```bash
+.venv\Scripts\python.exe -m tools.train_gen --data-root data_hi \
+    --image-size 224 --patch-size 16 --enc-vit \
+    --mix-labels temp/gen/mix_big.jsonl --extra-images data_fonts384,data_compose \
+    --init-from temp/gen/comp2_best.pt --init-partial --run-name vit
+```
+
+
 ## Project layout
 
 ```
@@ -251,9 +303,15 @@ ocr/
 ├── tools/                # training, evaluation and audit scripts
 │   ├── train_gen.py      #   generative trainer (current models)
 │   ├── grammar_decode.py #   grammar-constrained beam search
+│   ├── eval_vs.py        #   the one cross-system ruler (vs_char / vs_ids)
 │   ├── structure.py      #   deterministic IDS normal form (equivalence)
 │   ├── exposure_audit.py #   holdout exposure / writability check
 │   ├── scope_coverage.py #   declared-scope coverage on a label file
+│   ├── open_vocab_probe.py   # does it describe glyphs that are not characters?
+│   ├── gen_font_glyphs.py    # style-diversity corpus from real typefaces
+│   ├── gen_compose.py        # counterfactual arrangements (not characters)
+│   ├── font_audit.py         # per-font weight audit before mixing
+│   ├── tta_eval.py           # multi-view decoding / selector ceiling
 │   └── structure_readout.py  # counterfactual arrangement test
 ├── ids2img/              # IDS → image
 │   ├── layout.py         #   learned layout engine
@@ -261,7 +319,9 @@ ocr/
 │   ├── glyphwiki.py      #   GlyphWiki data loading
 │   └── engine.py         #   high-level interface
 ├── model/                # OCR model
-│   ├── model.py          #   ViT + Transformer
+│   ├── model.py          #   Swin/ViT encoder + Transformer decoder
+│   ├── encoder.py        #   from-scratch Swin (window attention)
+│   ├── vit_enc.py        #   pretrained ImageNet-21k ViT-S/16
 │   ├── tokenizer.py      #   IDS tokenizer
 │   ├── dataset.py        #   data loading
 │   └── train.py          #   training loop

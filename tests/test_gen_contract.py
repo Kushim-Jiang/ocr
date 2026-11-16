@@ -1025,3 +1025,34 @@ def test_mem_pool_averages_2d_blocks_and_leaves_other_sizes_alone():
     # a token count with no integer side is left alone rather than mis-grouped
     odd = torch.zeros(1, 15, 1)
     assert pool_memory(odd, 2) is odd
+
+
+def test_style_tag_reads_a_font_directory_and_the_chart_suffix():
+    """A mixed corpus must keep its two style families apart in the diagnostic.
+
+    ``--mix-labels`` rows live at ``images/<font>/<n>.png``; the chart rows carry a
+    ``_G/_T/_V`` suffix.  If the font rows all collapsed into ``?`` the style mix
+    printed at the start of a run would describe a corpus that does not exist, and
+    ``--style-balance`` (which uses the same tag) would silently down-weight every
+    font row.
+    """
+    from tools.train_gen import style_tag
+
+    assert style_tag("一_G.png") == "G"
+    assert style_tag("images/fonts_simsun/0001234.png") == "fonts_simsun"
+    assert style_tag("images/j_YuGothR/0000001.png") == "j_YuGothR"
+
+
+def test_mix_rows_drop_extj_characters():
+    """The font / composition corpora must not leak the 4,298 holdout characters.
+
+    ``gen_font_glyphs.py`` and ``gen_compose.py`` write their own label files; the
+    only place the holdout filter can live is the trainer, and it must apply to
+    mixed rows exactly as it does to the codechart rows (HISTORY 5.25).
+    """
+    from tools.train_gen import EXTJ, is_extj
+
+    assert is_extj(chr(EXTJ[0] + 1))
+    assert not is_extj("一")
+    # a composition's synthetic marker is not in the block, so its rows survive
+    assert not is_extj("⿰")
