@@ -93,54 +93,64 @@ db_lv2 = load_ids("ids/ids_lv2.txt")
 
 ---
 
-# IDS OCR — 图片生成与模型训练
+# IDS OCR — image generation and model training
 
-将 IDS（Ideographic Description Sequences）渲染为 128×128 灰度图，并用神经网络训练端到端的 OCR 模型。
+Render IDS (Ideographic Description Sequences) into 128×128 grayscale images and
+train an end-to-end OCR model on them.
 
-## 数据生成
+The task is **image → IDS string**, not image → character. A model that emits an
+IDS can describe a glyph with no code point; a classifier can only name one that
+has one. The reports under [`docs/`](docs/) measure what that difference costs
+and buys.
+
+## Data generation
 
 ```bash
-# 生成 10 万条 labels（仅文字，快速）
+# 100k label rows, text only (fast)
 python generate.py --count 100000 --labels-only
 
-# 生成 + 渲染图片
+# Labels plus rendered images
 python generate.py --count 1000 --render --font serif
 
-# 渲染已有 labels 的图片
+# Render images for existing labels
 python generate.py --render --labels data/train/labels.jsonl
 ```
 
-生成的数据格式 (`data/train/labels.jsonl`)：
+Generated rows (`data/train/labels.jsonl`):
 
 ```json
 { "file": "syn_000000.png", "ids": "⿰⿱#(-丿丶)⿻...", "composed": "⿰月木" }
 ```
 
-- `composed` — 合成 IDS（未编码的新字）
-- `ids` — lv0 拆到笔画的完整 IDS 序列（训练 label）
+- `composed` — the composed IDS (a glyph with no code point)
+- `ids` — the full lv0 IDS resolved down to strokes (the training label)
 
-### 组字策略
+### Composition strategy
 
-1. **IDC 频率加权** — IDC 运算符按真实 lv0 数据库的频率选取：
+1. **IDC frequency weighting** — operators are drawn at their frequency in the
+   real lv0 database:
 
    ```
    ⿰ 55%  ⿱ 25%  ⿸ 6%  ⿺ 3%  ⿳ 3%  ⿴ 1%  ⿵ 1%  ⿲ 1%  ⿹ 1% …
    ```
 
-2. **位置频率加权** — 每个结构每个位置上的部件按真实数据概率选取
-   - ⿰ 左边: 氵 5% / 口 4% / 木 4% / 扌 4% …
-   - ⿱ 上部: 艹 18% / 𥫗 7% / 穴 4% / 雨 3% …
-   - ⿸ 包围: 疒 25% / 广 15% / 厂 6% / 尸 5% …
+2. **Positional frequency weighting** — each part is drawn at the probability it
+   occupies that slot in real data:
+   - ⿰ left: 氵 5% / 口 4% / 木 4% / 扌 4% …
+   - ⿱ top: 艹 18% / 𥫗 7% / 穴 4% / 雨 3% …
+   - ⿸ surround: 疒 25% / 广 15% / 厂 6% / 尸 5% …
 
-3. **学习型布局** — 部件位置从 GlyphWiki dump 的 78,922 个样本中学习
+3. **Learned layout** — part placement is learned from 78,922 samples in the
+   GlyphWiki dump.
 
-## 渲染引擎
+## Rendering
 
-两种渲染后端：
+Two backends:
 
-### 1. kage-engine + GlyphWiki 字型数据（高质量，推荐）
+### 1. kage-engine + GlyphWiki outlines (high quality, recommended)
 
-从 `temp/dump/dump_newest_only.txt` 加载 Bézier 曲线数据，使用 kage-engine 渲染。
+Loads Bézier data from `temp/dump/dump_newest_only.txt` and renders through
+kage-engine.
 
 ```python
 from ids2img.renderer import IDSRenderer
@@ -150,13 +160,14 @@ img = r.render_ids("⿰日月", image_size=128)
 img.save("output.png")
 ```
 
-两种字体风格：
-| 字体 | 类 | 说明 |
-|------|----|------|
-| **Mincho（明朝体）** | `Serif` | 有鱗（ウロコ）装饰，横细竖粗 |
-| **Gothic（ゴシック）** | `Sans` | 等宽直线，干净简洁 |
+Two type styles:
 
-### 2. 笔画抽象渲染（未编码的合成字符）
+| Style | Class | Notes |
+| ----- | ----- | ----- |
+| **Mincho (Japanese serif)** | `Serif` | with 鱗 uroko serifs; thin horizontals, thick verticals |
+| **Gothic (Japanese sans)** | `Sans` | uniform straight strokes, plain |
+
+### 2. Abstract stroke rendering (composed glyphs with no code point)
 
 ```python
 from tools.generate_training_data import render_ids_tree
@@ -164,62 +175,101 @@ from tools.generate_training_data import render_ids_tree
 img = render_ids_tree("⿰#(H)#(S)", 128)
 ```
 
-## 模型训练
+## Training
 
 ```python
-# 从零开始训练
+# From scratch
 python train.py --data-root data/train --epochs 100
 
-# 增量训练（从 checkpoint 继续）
+# Continue from a checkpoint
 python train.py --data-root data/train_v2 \
     --resume checkpoints/ids_ocr_baseline_best.pt \
     --epochs 50 --lr 1e-4
 ```
 
-### 模型架构
+### Architecture
 
-| 组件    | 结构                                                |
-| ------- | --------------------------------------------------- |
-| Encoder | ViT (patch_size=8, embed_dim=256, depth=6, heads=8) |
-| Decoder | Transformer (depth=6, heads=8, causal LM)           |
-| 输入    | 128×128 灰度图                                      |
-| 输出    | lv0 IDS token 序列                                  |
+| Component | Structure                                           |
+| --------- | --------------------------------------------------- |
+| Encoder   | ViT (patch_size=8, embed_dim=256, depth=6, heads=8) |
+| Decoder   | Transformer (depth=6, heads=8, causal LM)           |
+| Input     | 128×128 grayscale                                   |
+| Output    | lv0 IDS token sequence                              |
 
-### 增量训练
+The vocabulary is 235 tokens: 16 IDC operators, 40 stroke primitives (`#(H)`,
+`#(S)`, …), 55 stroke-chain and bracket parameters, 120 part characters, and 4
+specials. That alphabet is closed, so a glyph that is not a character can still
+be written.
 
-训练过程保存完整 checkpoint（权重 + 优化器状态 + 配置），通过 `--resume` 可随时续训或在新数据上继续训练：
+### Incremental training
+
+Each checkpoint holds weights, optimizer state and config, so `--resume` can
+continue a run or start a new one on new data:
 
 ```bash
-# 第一阶段
+# First stage
 python train.py --data-root data/batch1 --epochs 100
 
-# 第二阶段（新数据）
+# Second stage (new data)
 python train.py --data-root data/batch2 \
     --resume checkpoints/ids_ocr_baseline_best.pt \
     --epochs 50 --lr 1e-4
 ```
 
-## 项目结构
+For the generative trainer behind the current models, see
+[`tools/train_gen.py`](tools/train_gen.py) and the run scripts under `tools/`.
+
+## Judging a checkpoint
+
+Three checks are needed before comparing a result with anyone else's, because
+"image → IDS accuracy" means different things in different output dialects. Each
+has a tool, so the check is a command rather than a habit:
+
+| Question | Tool |
+| -------- | ---- |
+| Does the holdout appear in training at all? | [`tools/exposure_audit.py`](tools/exposure_audit.py) — prints `exposure` and `writability` per character inventory |
+| What fraction of the holdout can the declared output scope even express? | [`tools/scope_coverage.py`](tools/scope_coverage.py) — depth histogram, flat-structure share, share of labels writable with character leaves only |
+| Does the model read the *arrangement*, or only the set of parts? | [`tools/structure_readout.py`](tools/structure_readout.py) — exchanges the two halves of a `⿰`/`⿱` glyph and reports `orig` / `swap` / `keeps` |
+
+Equivalence between two IDS strings is decided by
+[`tools/structure.py`](tools/structure.py): every character is expanded through
+all dictionary paths, siblings under one axis re-associate (`⿰木⿰日月` =
+`⿲木日月`), and the result is a total function rather than a bounded search.
+
+```bash
+.venv\Scripts\python.exe -m tools.exposure_audit --train-labels data_codecharts/labels.jsonl
+.venv\Scripts\python.exe -m tools.scope_coverage --labels data_codecharts/labels_extj.jsonl
+.venv\Scripts\python.exe -m tools.structure_readout --ckpt temp/gen/res192_best.pt --n 200
+.venv\Scripts\python.exe -m pytest tests -q
+```
+
+## Project layout
 
 ```
 ocr/
-├── generate.py           # 数据生成入口
-├── train.py              # 训练入口
-├── ids2img/              # IDS → 图片渲染
-│   ├── layout.py         #   学习型布局引擎
-│   ├── renderer.py       #   kage-engine 集成
-│   ├── glyphwiki.py      #   GlyphWiki 数据加载
-│   └── engine.py         #   高层接口
-├── model/                # OCR 模型
+├── generate.py           # data generation entry point
+├── tools/                # training, evaluation and audit scripts
+│   ├── train_gen.py      #   generative trainer (current models)
+│   ├── grammar_decode.py #   grammar-constrained beam search
+│   ├── structure.py      #   deterministic IDS normal form (equivalence)
+│   ├── exposure_audit.py #   holdout exposure / writability check
+│   ├── scope_coverage.py #   declared-scope coverage on a label file
+│   └── structure_readout.py  # counterfactual arrangement test
+├── ids2img/              # IDS → image
+│   ├── layout.py         #   learned layout engine
+│   ├── renderer.py       #   kage-engine integration
+│   ├── glyphwiki.py      #   GlyphWiki data loading
+│   └── engine.py         #   high-level interface
+├── model/                # OCR model
 │   ├── model.py          #   ViT + Transformer
-│   ├── tokenizer.py      #   IDS 分词器
-│   ├── dataset.py        #   数据加载
-│   └── train.py          #   训练循环
-├── idsparser/            # IDS 解析库
-├── tools/                # 工具脚本
+│   ├── tokenizer.py      #   IDS tokenizer
+│   ├── dataset.py        #   data loading
+│   └── train.py          #   training loop
+├── idsparser/            # IDS parsing library
+├── docs/                 # reports and measurements
 ├── temp/
-│   ├── dump/             #   GlyphWiki 字型数据
-│   ├── kage-engine-dev/  #   kage-engine Python 版
-│   └── idskage-master/   #   IDS → Kage 格式
-└── ids/                  # IDS 数据库
+│   ├── dump/             #   GlyphWiki outline data
+│   ├── kage-engine-dev/  #   kage-engine, Python port
+│   └── idskage-master/   #   IDS → Kage format
+└── ids/                  # IDS databases
 ```
