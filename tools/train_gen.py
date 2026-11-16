@@ -638,6 +638,38 @@ class GlyphDS(Dataset):
         return item
 
 
+def pool_memory(memory: torch.Tensor, k: int, grid: tuple[int, int] | None = None) -> torch.Tensor:
+    """Average-pool the encoder memory k×k over its 2-D grid.
+
+    The decoder cross-attends to every memory token at every step, which dominates
+    the cost: one decode step takes 23.65 ms at 2,304 tokens and 6.60 ms at 576
+    (measured on Ext J). Pooling by 2 costs 0.33 points of `vs_char` when applied
+    to a model that trained without it, so it belongs in training rather than
+    bolted on at inference.
+    """
+    if k < 2:
+        return memory
+    if grid is None:
+        side = int(round(memory.shape[1] ** 0.5))
+        if side * side != memory.shape[1]:
+            return memory
+        grid = (side, side)
+    h, w = grid
+    if h % k or w % k:
+        return memory
+    x = memory.transpose(1, 2).reshape(memory.shape[0], memory.shape[2], h, w)
+    x = torch.nn.functional.avg_pool2d(x, k)
+    return x.flatten(2).transpose(1, 2)
+
+
+def encode(model, images: torch.Tensor, pool: int = 0) -> torch.Tensor:
+    """Encoder output, optionally pooled.  Every call site goes through this."""
+    memory = model.encoder(images)
+    if pool >= 2:
+        memory = pool_memory(memory, pool, getattr(model.encoder, "out_grid", None))
+    return memory
+
+
 def _structured_step(
     model,
     images,
@@ -649,6 +681,7 @@ def _structured_step(
     accept=None,
     cached: list[list[str]] | None = None,
     diverse: bool = False,
+    mem_pool: int = 0,
 ) -> tuple[torch.Tensor, dict]:
     """One step of the equivalence-aware structured loss.
 
@@ -673,7 +706,7 @@ def _structured_step(
     B = images.shape[0]
     was_training = model.training
     model.train()
-    memory = model.encoder(images)
+    memory = encode(model, images, mem_pool)
 
     if cached is not None:
         # Never pad a missing candidate with the gold string: that would make the
@@ -832,7 +865,8 @@ def _score_candidates(
 
 
 def _marginal_step(
-    model, pool, batch, images, tok, k: int, device, pick: list[int] | None = None
+    model, pool, batch, images, tok, k: int, device, pick: list[int] | None = None,
+    mem_pool: int = 0,
 ) -> torch.Tensor:
     """One training step over the equivalence class of each glyph.
 
@@ -881,7 +915,7 @@ def _marginal_step(
     tgt[rows, flat_len - 1] = tok.eos_id
     mask = live.float()
 
-    mem = model.encoder(images).repeat_interleave(k, dim=0)  # (B*k, N, D)
+    mem = encode(model, images, mem_pool).repeat_interleave(k, dim=0)  # (B*k, N, D)
     logits = model.decoder(inp, mem)
     nll = F.cross_entropy(
         logits.reshape(-1, logits.size(-1)), tgt.reshape(-1), reduction="none"
@@ -929,6 +963,7 @@ def eval_split(
     limit: int = 0,
     len_alpha: float = 0.0,
     golds: list[str] | None = None,
+    mem_pool: int = 0,
 ) -> dict:
     """Character accuracy of the top-1 parse, plus top-K hit rate.
 
@@ -968,7 +1003,7 @@ def eval_split(
         # string this split was built from, i.e. the raw reference.  Older
         # callers that hand-build batches may omit it.
         stored = batch.get("ids")
-        memory = model.encoder(images)
+        memory = encode(model, images, mem_pool)
         # If the encoder output stops varying across the batch, the decoder can
         # only learn the label marginal: the loss keeps falling while accuracy
         # stays at zero.  Worth reporting every time, because that failure looks
@@ -1091,6 +1126,7 @@ class CandidateCache:
         max_len: int,
         batch_size: int = 32,
         diverse: bool = False,
+        mem_pool: int = 0,
     ) -> dict:
         """Re-decode *rows* and rewrite the cache; returns top-K hit statistics."""
         from PIL import Image
@@ -1126,7 +1162,7 @@ class CandidateCache:
                     max_len=max_len,
                     grammar=gram,
                     return_n=cand_k,
-                    memory=model.encoder(images),
+                    memory=encode(model, images, mem_pool),
                     diverse=diverse,
                 )
                 for entry, row in zip(cands, chunk):
@@ -1171,6 +1207,13 @@ def main() -> None:
                          "the image at 64 px but a quarter of it at 128 px; scale it with the image "
                          "size to keep the two regimes comparable (attention cost is quadratic in "
                          "this number)")
+    ap.add_argument("--mem-pool", type=int, default=1,
+                    help="average-pool the encoder memory k x k before the decoder. The decoder "
+                         "cross-attends to every memory token at every step, so this is the "
+                         "dominant cost: one step takes 23.65 ms at 2304 tokens and 6.60 ms at "
+                         "576 (measured). Applied to a model trained without it, pooling by 2 "
+                         "costs 0.33 points of vs_char, so it belongs here rather than in the "
+                         "evaluator")
     ap.add_argument("--enc-pos", action="store_true",
                     help="add an absolute 2-D positional vector to each memory token. Without it "
                          "the encoder output is position-invariant AS A MULTISET: the decoder's "
@@ -1489,9 +1532,12 @@ def main() -> None:
     ).to(device)
     # Record the resolved architecture so a checkpoint always rebuilds as itself.
     args.enc_depths = list(model.enc_depths)
+    _grid = model.encoder.out_grid
+    _pooled = (f" (pooled {_grid[0] // args.mem_pool}x{_grid[1] // args.mem_pool} for the decoder)"
+               if args.mem_pool >= 2 else "")
     print(f"params {sum(p.numel() for p in model.parameters()):,}  enc_depths {model.enc_depths}"
           f"  enc_window {args.enc_window}  enc_pos {args.enc_pos}"
-          f"  memory {model.encoder.out_grid[0]}x{model.encoder.out_grid[1]}")
+          f"  memory {_grid[0]}x{_grid[1]}{_pooled}")
 
     if args.init_from:
         if args.resume:
@@ -1582,6 +1628,7 @@ def main() -> None:
                     args.image_size,
                     args.max_seq_len,
                     diverse=cand_cache.diverse,
+                    mem_pool=args.mem_pool,
                 )
                 if was:
                     model.train()
@@ -1603,6 +1650,7 @@ def main() -> None:
                         cand_k=args.cand_k, margin=args.margin,
                         cached=cand_cache.get(batch["file"]),
                         diverse=args.cand_diverse,
+                        mem_pool=args.mem_pool,
                     )
                 run_acc += st["accept_rate"]
                 run_nopos += st["no_positive"]
@@ -1656,7 +1704,8 @@ def main() -> None:
                 )
             else:
                 with autocast():
-                    loss = _marginal_step(model, pool, batch, images, tok, args.multi_ref, device)
+                    loss = _marginal_step(model, pool, batch, images, tok, args.multi_ref, device,
+                                            mem_pool=args.mem_pool)
             # Gradient accumulation: scale by 1/accum so the accumulated gradient
             # equals the mean over the effective batch, then step only every
             # `accum` micro-batches.  This is what makes a large image size usable
@@ -1703,13 +1752,16 @@ def main() -> None:
             # Seen images first: until this moves off zero the model has not even
             # fit the training set, so Ext J cannot mean anything yet.
             t = eval_split(
-                model, tr_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
+                model, tr_loader, tok, device, args.beam, args.max_seq_len,
+                  len_alpha=args.len_alpha, mem_pool=args.mem_pool,
             )
             v = eval_split(
-                model, va_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
+                model, va_loader, tok, device, args.beam, args.max_seq_len,
+                  len_alpha=args.len_alpha, mem_pool=args.mem_pool,
             )
             h = eval_split(
-                model, ho_loader, tok, device, args.beam, args.max_seq_len, len_alpha=args.len_alpha
+                model, ho_loader, tok, device, args.beam, args.max_seq_len,
+                  len_alpha=args.len_alpha, mem_pool=args.mem_pool,
             )
             print(
                 f"  fit(train imgs) {t['equiv']:.4f} [strict {t['strict']:.4f}] n={t['n']}"

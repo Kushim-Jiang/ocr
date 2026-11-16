@@ -999,3 +999,29 @@ def test_enc_window_survives_a_checkpoint_round_trip():
     assert rebuilt.encoder.stages[0][0].attn.ws == 8
     for key, value in wide.state_dict().items():
         assert rebuilt.state_dict()[key].shape == value.shape, key
+
+
+def test_mem_pool_averages_2d_blocks_and_leaves_other_sizes_alone():
+    """`--mem-pool` must be a pure reshape-and-average, verifiable by hand.
+
+    The decoder cross-attends to every memory token each step, so pooling is the
+    main speed lever; if it silently mis-grouped tokens it would corrupt positions
+    while still running.
+    """
+    import torch
+
+    from tools.train_gen import pool_memory
+
+    mem = torch.arange(1 * 16 * 1, dtype=torch.float32).reshape(1, 16, 1)
+    pooled = pool_memory(mem, 2)
+    assert pooled.shape == (1, 4, 1)
+    # a 4x4 grid pooled 2x2: top-left block is {0,1,4,5} -> 2.5
+    assert float(pooled[0, 0, 0]) == 2.5
+    assert float(pooled[0, 1, 0]) == 4.5
+    assert float(pooled[0, 3, 0]) == 12.5
+
+    # k < 2 is the identity, so an unpooled model is bit-identical
+    assert pool_memory(mem, 1) is mem
+    # a token count with no integer side is left alone rather than mis-grouped
+    odd = torch.zeros(1, 15, 1)
+    assert pool_memory(odd, 2) is odd

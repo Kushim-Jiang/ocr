@@ -92,6 +92,23 @@ def _vocab_for(ckpt: Path) -> Path:
     raise SystemExit(f"no vocabulary for {ckpt.name}")
 
 
+def _encode(model, xb: torch.Tensor, mem_pool: int) -> torch.Tensor:
+    """Encoder memory, pooled the way the checkpoint was trained.
+
+    A model trained with `--mem-pool k` must be scored with the same pooling, so
+    the value travels in the checkpoint rather than in a command-line flag: two
+    evaluations of one file cannot disagree about it.
+    """
+    mem = model.encoder(xb)
+    if mem_pool >= 2:
+        side = int(round(mem.shape[1] ** 0.5))
+        if side * side == mem.shape[1]:
+            grid = mem.transpose(1, 2).reshape(mem.shape[0], mem.shape[2], side, side)
+            grid = torch.nn.functional.avg_pool2d(grid, mem_pool)
+            mem = grid.flatten(2).transpose(1, 2)
+    return mem
+
+
 def evaluate(
     ckpt_path: Path,
     max_samples: int,
@@ -113,6 +130,7 @@ def evaluate(
 
     size = a.get("image_size", 128)
     max_len = a.get("max_seq_len", 96)
+    mem_pool = int(a.get("mem_pool", 1) or 1)
     root = Path("data_hi") if size >= 128 else Path("data_codecharts")
     rows = [json.loads(ln) for ln in
             (root / "labels_extj.jsonl").read_text(encoding="utf-8").splitlines() if ln]
@@ -132,7 +150,7 @@ def evaluate(
         images = images.to(device)
         seqs = constrained_beam(
             model, images, tok._id_to_token, tok.bos_id, tok.eos_id, beam=beam,
-            max_len=max_len, grammar=gram, return_n=beam, memory=model.encoder(images),
+            max_len=max_len, grammar=gram, return_n=beam, memory=_encode(model, images, mem_pool),
         )
         for cands, gold in zip(seqs, golds):
             if cands and isinstance(cands[0], int):
