@@ -245,11 +245,22 @@ def constrained_beam(
     accepts any equivalent spelling, the K slots should cover different
     spellings rather than near-duplicates of the best one.
     """
-    device = images.device
-    B = images.shape[0]
     gram = grammar or IdsGrammar(id_to_token, eos_id)
+    # `images` may be None when the caller already has the memory (e.g. several
+    # test-time views); take the device and batch size from whatever is present.
+    probe = memory if memory is not None else images
+    if isinstance(probe, (list, tuple)):
+        probe = probe[0]
+    device = probe.device
+    B = images.shape[0] if images is not None else probe.shape[0]
 
-    mem = (memory if memory is not None else model.encoder(images)).repeat_interleave(beam, dim=0)
+    # One memory tensor, or several views of the same image.  With several, the
+    # per-step distribution is the mean of the views' probabilities: an average of
+    # *distributions*, not of candidates, so a hypothesis has to be plausible under
+    # every view to keep its score.  The one-view path is unchanged bit for bit.
+    raw_mem = memory if memory is not None else model.encoder(images)
+    mems = [m.repeat_interleave(beam, dim=0) for m in
+            (raw_mem if isinstance(raw_mem, (list, tuple)) else [raw_mem])]
     seq = torch.full((B * beam, 1), bos_id, dtype=torch.long, device=device)
     scores = torch.full((B * beam,), float("-inf"), device=device)
     scores[::beam] = 0.0
@@ -263,12 +274,23 @@ def constrained_beam(
         if not alive.any():
             break
         T = seq.shape[1]
-        x = model.decoder.token_embed(seq) + model.decoder.pos_embed[:, :T, :]
         cmask = model.decoder._causal_mask(T, device)
-        for block in model.decoder.blocks:
-            x = block(x, mem, self_mask=cmask)
-        logits = model.decoder.lm_head(model.decoder.norm(x))[:, -1, :]
-        logp = torch.log_softmax(logits.float(), dim=-1)
+        if len(mems) == 1:
+            x = model.decoder.token_embed(seq) + model.decoder.pos_embed[:, :T, :]
+            for block in model.decoder.blocks:
+                x = block(x, mems[0], self_mask=cmask)
+            logits = model.decoder.lm_head(model.decoder.norm(x))[:, -1, :]
+            logp = torch.log_softmax(logits.float(), dim=-1)
+        else:
+            probs = None
+            for mem in mems:
+                x = model.decoder.token_embed(seq) + model.decoder.pos_embed[:, :T, :]
+                for block in model.decoder.blocks:
+                    x = block(x, mem, self_mask=cmask)
+                logits = model.decoder.lm_head(model.decoder.norm(x))[:, -1, :]
+                p = torch.softmax(logits.float(), dim=-1)
+                probs = p if probs is None else probs + p
+            logp = torch.log(probs / len(mems) + 1e-9)
 
         # A complete tree can only be followed by <EOS>.  Settle those here:
         # letting them compete for a beam slot against still-open hypotheses

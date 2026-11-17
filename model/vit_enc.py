@@ -41,7 +41,8 @@ class TimmViTEncoder(nn.Module):
         super().__init__()
         import timm
 
-        self.vit = timm.create_model(name, pretrained=True, num_classes=0, img_size=img_size)
+        self.vit = timm.create_model(name, pretrained=True, num_classes=0, img_size=img_size,
+                                      dynamic_img_size=True)
         self.native = self.vit.embed_dim
         self.proj = nn.Linear(self.native, out_dim)
         self.drop = nn.Dropout(drop)

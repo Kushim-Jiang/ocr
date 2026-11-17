@@ -45,6 +45,8 @@ SIZE = 384
 COVERAGE = 0.708  # measured glyph extent / frame in data_hi/images (HISTORY 5.21.3)
 SEAM = 3  # px of white between parts, as a real render leaves
 FONT_ROOT = Path("data_fonts384")
+# `--chart-mode` composes from the codechart renders instead of the typefaces: same
+# style as the holdout, which is the part the font compositions cannot supply.
 # Operator mix follows the lv0 database's own frequency (README: ⿰ 55%, ⿱ 25%, ...).
 OPS = [("⿰", 2, "h", 0.55), ("⿱", 2, "v", 0.25), ("⿲", 3, "h", 0.05), ("⿳", 3, "v", 0.05),
        ("⿸", 2, "surround", 0.06), ("⿺", 2, "surround", 0.04)]
@@ -57,6 +59,20 @@ def load_ids() -> dict[str, str]:
             r = json.loads(line)
             ids_of.setdefault(r["composed"], r["ids"])
     return ids_of
+
+
+def load_chart_parts(max_ids_chars: int) -> dict[str, dict[str, str]]:
+    """A single pseudo-font whose "renders" are the codechart images."""
+    ids_of = load_ids()
+    short = {c for c, s in ids_of.items() if len(s) <= max_ids_chars}
+    parts: dict[str, str] = {}
+    for line in Path("data_hi/labels_c150.jsonl").read_text(encoding="utf-8").splitlines():
+        if not line:
+            continue
+        r = json.loads(line)
+        if r["composed"] in short:
+            parts.setdefault(r["composed"], r["file"])
+    return {"chart": parts}
 
 
 def load_parts(labels: Path, max_ids_chars: int) -> dict[str, dict[str, str]]:
@@ -162,11 +178,14 @@ IDS: dict[str, str] = {}
 OUT_DIR = "data_compose"
 
 
-def _init(labels: str, max_chars: int, out_dir: str) -> None:
+def _init(labels: str, max_chars: int, out_dir: str, chart: bool = False, root: str = "") -> None:
     """Load the indexes once per worker: re-reading 800 k label rows per chunk is
     the whole cost of this generator otherwise."""
-    global PARTS, IDS, OUT_DIR
-    PARTS, IDS, OUT_DIR = load_parts(Path(labels), max_chars), load_ids(), out_dir
+    global PARTS, IDS, OUT_DIR, FONT_ROOT
+    PARTS = load_chart_parts(max_chars) if chart else load_parts(Path(labels), max_chars)
+    IDS, OUT_DIR = load_ids(), out_dir
+    if root:
+        FONT_ROOT = Path(root)
 
 
 def main() -> None:
@@ -178,9 +197,13 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--max-ids-chars", type=int, default=26)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--chart-parts", action="store_true",
+                    help="compose from the codechart renders (same style as the holdout) instead of the fonts")
+    ap.add_argument("--parts-root", default="data_fonts384")
     args = ap.parse_args()
 
-    parts = load_parts(Path(args.font_labels), args.max_ids_chars)
+    parts = (load_chart_parts(args.max_ids_chars) if args.chart_parts
+             else load_parts(Path(args.font_labels), args.max_ids_chars))
     print(f"parts: {len(parts)} fonts, {sum(len(m) for m in parts.values())} "
           f"(font, character) pairs", flush=True)
 
@@ -203,7 +226,8 @@ def main() -> None:
     rows = []
     t0 = time.time()
     with Pool(args.workers, initializer=_init,
-              initargs=(args.font_labels, args.max_ids_chars, args.out_dir)) as pool:
+              initargs=(args.font_labels, args.max_ids_chars, args.out_dir, args.chart_parts,
+                        "data_hi/images" if args.chart_parts else args.parts_root)) as pool:
         for res in pool.imap_unordered(compose, jobs):
             rows.extend(res)
             if len(rows) // 20000 != (len(rows) - len(res)) // 20000:

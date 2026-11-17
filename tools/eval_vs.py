@@ -79,23 +79,37 @@ def pool_memory(mem: torch.Tensor, k: int) -> torch.Tensor:
 
 
 @torch.no_grad()
-def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_pool, len_alpha=0.0):
+def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_pool, len_alpha=0.0,
+            scales=None):
+    """Decode each image; ``scales`` > one entry averages the views' distributions.
+
+    A single scale is the production path.  With several, every view is encoded and
+    the beam scores each step with the mean of the views' probabilities (the decoder
+    averages, not the candidate strings), which is the only form of test-time
+    augmentation that does not need a selector -- `tools/tta_eval.py` showed the
+    agreement-based selector loses 1.8 points.
+    """
+    patch = 16 if getattr(model.encoder, "vit", None) is not None else 4
+    sides = [max(patch, int(round(size * s / patch)) * patch) for s in (scales or [1.0])]
     out = []
     for s in range(0, len(images), batch):
         chunk = images[s : s + batch]
-        xb = torch.stack(
-            [
-                torch.from_numpy(
-                    np.asarray(im.convert("L").resize((size, size), Image.BILINEAR), dtype=np.float32
-                    ) / 127.5 - 1.0
-                )[None]
-                for im in chunk
-            ]
-        ).to(device)
+        mems = []
+        for side in sides:
+            xb = torch.stack(
+                [
+                    torch.from_numpy(
+                        np.asarray(im.convert("L").resize((side, side), Image.BILINEAR),
+                                   dtype=np.float32) / 127.5 - 1.0
+                    )[None]
+                    for im in chunk
+                ]
+            ).to(device)
+            mems.append(pool_memory(model.encoder(xb), mem_pool))
         seqs = constrained_beam(
-            model, xb, tok._id_to_token, tok.bos_id, tok.eos_id, beam=beam, max_len=max_len,
+            model, None, tok._id_to_token, tok.bos_id, tok.eos_id, beam=beam, max_len=max_len,
             grammar=gram, return_n=beam, len_alpha=len_alpha,
-            memory=pool_memory(model.encoder(xb), mem_pool),
+            memory=mems if len(mems) > 1 else mems[0],
         )
         for e in seqs:
             if e and isinstance(e[0], int):
@@ -112,6 +126,9 @@ def main() -> None:
     ap.add_argument("--source", choices=["hi", "lo"], default="hi")
     ap.add_argument("--beam", type=int, default=4)
     ap.add_argument("--batch", type=int, default=6)
+    ap.add_argument("--tta-scales", nargs="*", type=float, default=None,
+                    help="test-time views; >1 entry averages the per-step distributions. "
+                         "e.g. 1.0 1.15 (224 px and 256 px for a 16-px ViT)")
     ap.add_argument("--len-alpha", type=float, default=0.0,
                     help="beam length normalisation: score / len**alpha (0 = raw log-prob)")
     ap.add_argument("--out", default="", help="write per-row predictions as JSON here")
@@ -141,7 +158,7 @@ def main() -> None:
 
     t0 = time.time()
     preds = predict(model, tok, gram, images, size, max_len, args.beam, args.batch, device,
-                    mem_pool, len_alpha=args.len_alpha)
+                    mem_pool, len_alpha=args.len_alpha, scales=args.tta_scales)
 
     hits_char = hits_ids = hits_exact = hits_any_char = hits_any_ids = 0
     dump = []
