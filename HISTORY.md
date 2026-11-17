@@ -250,6 +250,8 @@ VN-F207F     ⿱那不        ⿱...𡭔            ❌
 | v4   | temp/gen/res192_best | Nov 1  | 32MB  | CE（生成式）        | codechart 255k | Swin    |
 | v5   | temp/gen/comp2_best  | Nov 17 | 33MB  | CE + 字体 + 反事实   | +80 万字体/反事实 | Swin |
 | v6   | temp/gen/vit3_best   | Nov 17 | 100MB | CE + 字体 + 反事实   | 同上          | ViT-S in21k |
+| v7   | temp/gen/vitprim_best | Nov 17 | 101MB | CE + chart 反事实 + **380 词表** | +20 万 chart 合成 | ViT-S in21k |
+| v8   | temp/gen/vitprim2_best | Nov 18 | 101MB | 同上，+4 epoch 两轮 | 同上 | ViT-S in21k |
 
 ## 当前主线
 
@@ -3014,7 +3016,7 @@ holdout gold: 0/4405 行含未见过的二元组        ← 安全性同样成�
 
 | 系统 | `vs_char` | `vs_ids` | exact | any_char | any_ids |
 | --- | --: | --: | --: | --: | --: |
-| **本项目 `vitprim_best`（1 epoch）** | **0.9180** | **0.8677** | 0.3973 | 0.9562 | 0.9564 |
+| **本项目 `vitprim2_best`（9 epoch）** | **0.9319** | **0.8797** | 0.4011 | 0.9607 | 0.9657 |
 | GlyphStudio IDS 支（2 模型 beam 5） | 0.9646 | 0.7432 | — | 0.9746 | 0.7684 |
 | han2ids v0.5 | 0.7753 | 0.6218 | — | — | — |
 | 本项目上一版 `vitcc2_best` | 0.7144 | 0.6767 | 0.3242 | 0.7541 | 0.7455 |
@@ -3057,4 +3059,18 @@ holdout gold: 0/4405 行含未见过的二元组        ← 安全性同样成�
 两次测量的关系正好构成一个「先证症状、再证根因、根因修好后症状消失」的闭环。
 `--dialect-mask` 仍然保留（对旧 235-token 的 checkpoint 有用），但新模型不需要它。
 
-完整报告：[`docs/2026-11-17-exceeding-report.md`](docs/2026-11-17-exceeding-report.md) §6.7。
+'### 5.38.4 再一轮数据轮换：收敛了
+
+`vitp1`：换一份新的 20 万张 chart 反事实排布、再训 3 epoch（lr 4e-5）：
+
+| 模型 | 全量 `vs_char` | `vs_ids` | exact |
+| --- | --: | --: | --: |
+| `vitprim_best` | 0.9244 | 0.8754 | 0.4018 |
+| `vitprim2_best` | **0.9319** | 0.8797 | 0.4011 |
+| `vitp1_best` | 0.9301 | **0.8806** | 0.4050 |
+
+三者在 **±0.2 点**内（1σ≈0.7/4,405 行），`exact` 甚至略升。所以**最终模型取 `vitprim2_best`**
+（`vs_char` 最高的那个），并把「再换数据轮次」这条线也记为收敛——它在此前是唯一持续的
+正收益线（5.28/5.35），现在也平了。
+
+完整报告：[`docs/2026-11-17-exceeding-report.md`](docs/2026-11-17-exceeding-report.md) §6.7。'

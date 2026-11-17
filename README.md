@@ -219,6 +219,29 @@ python train.py --data-root data/batch2 \
 For the generative trainer behind the current models, see
 [`tools/train_gen.py`](tools/train_gen.py) and the run scripts under `tools/`.
 
+### Current result
+
+The current best checkpoint is `temp/gen/vitprim_best.pt` (25 M: ImageNet-21k
+ViT-S/16 encoder, 3×256 decoder, **380-token vocabulary**). On the full 4,405-row
+Ext J holdout, with the same equivalence table used for every external comparison
+(`tools/eval_vs.py`, beam 4):
+
+| system | `vs_char` | `vs_ids` | zero-shot |
+| ------ | --: | --: | --- |
+| **this repo, `vitprim_best`** | **0.9244** | **0.8754** | yes |
+| GlyphStudio 0.1.0, IDS branch | 0.9646 | 0.7432 | no (trained on the holdout characters) |
+| GlyphStudio 0.1.0, unicode head | 0.9982 | 0.9734 | no (closed 101,997-way classifier) |
+| han2ids v0.5 | 0.7753 | 0.6218 | yes |
+
+The step that produced the jump was a vocabulary bug, not a model change: the
+tokenizer decomposed every `#(...)` stroke-chain primitive into bracket tokens and
+never rebuilt it, so **23.7% of the holdout labels could not be produced by any
+token sequence**. Adding the 145 primitives the *training* labels use as single
+tokens (`tools/build_vocab_primitives.py`, 235 → 380, old ids unchanged, all 47
+holdout primitives already occur in training) takes the training round-trip from 77%
+to 100% and moves `vs_char` from 0.7144 to 0.9244. Full analysis:
+[`docs/2026-11-17-exceeding-report.md`](docs/2026-11-17-exceeding-report.md) §6.7.
+
 ## Judging a checkpoint
 
 Three checks are needed before comparing a result with anyone else's, because
