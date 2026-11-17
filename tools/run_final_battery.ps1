@@ -31,5 +31,5 @@ Write-Output "=== cross-system table (all dumps, same equivalence table) ==="
 & .venv\Scripts\python.exe temp\gs\compare_systems.py `
     res192_best=temp/gen/res192_best.full.json `
     comp2_best=temp/gen/comp2_best.full.json `
-    "$Name=$($Ckpt -replace '\.pt$', '.full.json')" 2>&1 | Select-Object -Last 14
+    "$Name=temp/gen/$Name.full.json" 2>&1 | Select-Object -Last 14
 Write-Output "battery done for $Name"
