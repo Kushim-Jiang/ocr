@@ -56,6 +56,7 @@ def model_kwargs_from_checkpoint(ck: dict) -> dict:
         "enc_window": ca.get("enc_window", 8),
         "enc_pos": ca.get("enc_pos", False),
         "enc_vit": ca.get("enc_vit", False),
+        "enc_vit_name": ca.get("enc_vit_name") or ca.get("enc_vit_model", ""),
     }
 
 
@@ -82,6 +83,7 @@ class IDSOCRModel(nn.Module):
         enc_window: int = 8,
         enc_pos: bool = False,
         enc_vit: bool = False,
+        enc_vit_name: str = "",
     ):
         super().__init__()
         self.bos_id = bos_id
@@ -93,9 +95,10 @@ class IDSOCRModel(nn.Module):
             # position embeddings, so `enc_pos` is irrelevant here (and recorded as
             # True below so that any tool reading the checkpoint knows the model is
             # position-aware).
-            from model.vit_enc import TimmViTEncoder
+            from model.vit_enc import DEFAULT_NAME, TimmViTEncoder
 
-            self.encoder = TimmViTEncoder(out_dim=embed_dim, img_size=img_size, drop=dropout)
+            self.encoder = TimmViTEncoder(out_dim=embed_dim, img_size=img_size, drop=dropout,
+                                          name=enc_vit_name or DEFAULT_NAME)
             self.enc_pos_effective = True
         else:
             self.encoder = SwinEncoder(

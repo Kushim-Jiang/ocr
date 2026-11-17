@@ -1255,6 +1255,10 @@ def main() -> None:
                          "576 (measured). Applied to a model trained without it, pooling by 2 "
                          "costs 0.33 points of vs_char, so it belongs here rather than in the "
                          "evaluator")
+    ap.add_argument("--enc-vit-model", default="",
+                    help="timm model name for --enc-vit (default the ImageNet-21k ViT-S/16); a "
+                         "larger backbone is the one capacity lever that was never tested after "
+                         "the vocabulary fix changed what the model has to learn")
     ap.add_argument("--enc-vit", action="store_true",
                     help="use a pretrained ImageNet-21k ViT-S/16 encoder (25 M params, 196 memory tokens) "
                          "instead of the from-scratch Swin; --image-size must be 224 and --patch-size 16")
@@ -1630,6 +1634,7 @@ def main() -> None:
         enc_window=args.enc_window,
         enc_pos=args.enc_pos,
         enc_vit=args.enc_vit,
+        enc_vit_name=args.enc_vit_model,
     ).to(device)
     # Record the resolved architecture so a checkpoint always rebuilds as itself.
     args.enc_depths = list(model.enc_depths)
