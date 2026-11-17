@@ -196,22 +196,50 @@ class IDSTokenizer:
 
     # ── Tokenization ─────────────────────────────────────────────────
 
+    def _decompose_unknown_primitives(self, s: str) -> str:
+        """Decompose only the ``#(…)`` primitives the vocabulary cannot write.
+
+        ``tools.decompose_strokes.decompose_ids_strokes`` rewrites every complex
+        primitive into bracket tokens, and :meth:`decode` never rebuilds it -- so a
+        label holding such a primitive is unreachable and no decoding can win that
+        row.  Measured on the training labels: 23.1% of rows (145 distinct
+        primitives); on the Ext J holdout 23.7%.  Keeping a primitive whole when it
+        is a token in the vocabulary makes those rows reachable, and a vocabulary
+        built from the training labels covers every primitive the holdout uses.
+        """
+        from tools.decompose_strokes import decompose_ids_strokes
+
+        out: list[str] = []
+        i, n = 0, len(s)
+        while i < n:
+            j = s.find("#(", i)
+            if j < 0:
+                out.append(s[i:])
+                break
+            k = s.find(")", j)
+            if k < 0:
+                out.append(s[i:])
+                break
+            prim = s[j : k + 1]
+            out.append(s[i:j])
+            out.append(prim if prim in self._token_to_id else decompose_ids_strokes(prim))
+            i = k + 1
+        return "".join(out)
+
     def tokenize(self, ids_str: str) -> list[str]:
         """Split a resolved IDS tree string into a list of tokens.
 
         Complex ``#(…)`` primitives are decomposed into basic strokes
-        connected by ``[ … ]``.  lv0 component units (CJK char + suffix,
-        e.g. ``口.``) and operator bracket parameters (``[1:]``) are each
-        emitted as a single token.
+        connected by ``[ … ]`` -- *unless the vocabulary already knows that
+        primitive as one token*, in which case it is kept.  lv0 component units
+        (CJK char + suffix, e.g. ``口.``) and operator bracket parameters
+        (``[1:]``) are each emitted as a single token.
 
         Whitespace is cosmetic and ignored.  Unknown leaf characters are
         emitted as ``<UNK>`` (never silently dropped) so that a vocabulary
         mismatch shows up as a visible token instead of a corrupted label.
         """
-        from tools.decompose_strokes import decompose_ids_strokes
-
-        # First decompose any complex stroke chains
-        ids_str = decompose_ids_strokes(ids_str)
+        ids_str = self._decompose_unknown_primitives(ids_str)
 
         tokens: list[str] = []
         i = 0
