@@ -54,6 +54,7 @@ from model.model import IDSOCRModel, model_kwargs_from_checkpoint
 from model.tokenizer import IDSTokenizer
 from tools.grammar_decode import IdsGrammar, constrained_beam
 from tools.structure import Normalizer
+from tools.dialect_filter import violates as _dialect_violation
 
 
 ROOTS = {"hi": Path("data_hi"), "lo": Path("data_codecharts")}
@@ -80,7 +81,7 @@ def pool_memory(mem: torch.Tensor, k: int) -> torch.Tensor:
 
 @torch.no_grad()
 def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_pool, len_alpha=0.0,
-            scales=None):
+            scales=None, dialect_filter=False, dialect_mask=False, bigram_allow=None):
     """Decode each image; ``scales`` > one entry averages the views' distributions.
 
     A single scale is the production path.  With several, every view is encoded and
@@ -109,12 +110,17 @@ def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_po
         seqs = constrained_beam(
             model, None, tok._id_to_token, tok.bos_id, tok.eos_id, beam=beam, max_len=max_len,
             grammar=gram, return_n=beam, len_alpha=len_alpha,
-            memory=mems if len(mems) > 1 else mems[0],
+            memory=mems if len(mems) > 1 else mems[0], dialect_mask=dialect_mask,
+            bigram_allow=bigram_allow,
         )
         for e in seqs:
             if e and isinstance(e[0], int):
                 e = [e]
-            out.append([tok.decode(c, strip_special=True) for c in (e or [])])
+            texts = [tok.decode(c, strip_special=True) for c in (e or [])]
+            if dialect_filter:
+                keep = [t for t in texts if not _dialect_violation(t)]
+                texts = keep or texts
+            out.append(texts)
     return out
 
 
@@ -126,6 +132,16 @@ def main() -> None:
     ap.add_argument("--source", choices=["hi", "lo"], default="hi")
     ap.add_argument("--beam", type=int, default=4)
     ap.add_argument("--batch", type=int, default=6)
+    ap.add_argument("--bigram-mask", action="store_true",
+                    help="forbid token pairs the training labels never contain (0/4405 holdout "
+                         "gold labels use one, so no correct answer is removed)")
+    ap.add_argument("--dialect-mask", action="store_true",
+                    help="forbid the operator-before-bracket form inside the beam itself "
+                         "(the dialect filter applied during search instead of after it)")
+    ap.add_argument("--dialect-filter", action="store_true",
+                    help="drop candidates that put a bracket directly after an operator other "
+                         "than the two the gold dialect uses (tools/dialect_audit.py); costs "
+                         "nothing and cannot remove a correct answer")
     ap.add_argument("--tta-scales", nargs="*", type=float, default=None,
                     help="test-time views; >1 entry averages the per-step distributions. "
                          "e.g. 1.0 1.15 (224 px and 256 px for a 16-px ViT)")
@@ -154,11 +170,19 @@ def main() -> None:
         rows = rows[: args.n]
     images = [Image.open(root / "images" / r["file"]) for r in rows]
     gram = IdsGrammar(tok._id_to_token, tok.eos_id)
+    bigram_allow = None
+    if args.bigram_mask:
+        from tools.dialect_bigram import build_bigram_allow
+
+        bigram_allow = build_bigram_allow("data_hi/labels_c150.jsonl", tok)
+        print(f"bigram mask: {int(bigram_allow.sum())} allowed pairs", flush=True)
     norm = Normalizer.with_labels(root / "labels_extj.jsonl")
 
     t0 = time.time()
     preds = predict(model, tok, gram, images, size, max_len, args.beam, args.batch, device,
-                    mem_pool, len_alpha=args.len_alpha, scales=args.tta_scales)
+                    mem_pool, len_alpha=args.len_alpha, scales=args.tta_scales,
+                    dialect_filter=args.dialect_filter, dialect_mask=args.dialect_mask,
+                    bigram_allow=bigram_allow)
 
     hits_char = hits_ids = hits_exact = hits_any_char = hits_any_ids = 0
     dump = []

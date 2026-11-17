@@ -87,6 +87,12 @@ class IdsGrammar:
         # bracket, because allowing them let the decoder nest without bound
         # (`[#(S)#(SH)⿹一口[#(S)]…`) and run to max_len without closing.
         self.is_inner = (~self.is_idc) & (~self.is_special) & (~self.is_br_open)
+        # Which operators the reference dialect ever writes immediately before a
+        # bracketed stroke chain: ⿻ almost always, ⿴ in 15 of 267 k labels.
+        self.op_allows_bracket = torch.zeros(n, dtype=torch.bool)
+        for _tid, _tok in id_to_token.items():
+            if _tok in ("⿻", "⿴"):
+                self.op_allows_bracket[_tid] = True
 
         self._open_mask = ~self.is_special
         self._open_mask[eos_id] = False
@@ -230,6 +236,8 @@ def constrained_beam(
     return_n: int = 1,
     memory: torch.Tensor | None = None,
     diverse: bool = False,
+    dialect_mask: bool = False,
+    bigram_allow: torch.Tensor | None = None,
 ):
     """Beam search over well-formed IDS only; returns sequences ending in EOS.
 
@@ -327,6 +335,26 @@ def constrained_beam(
         )
         allow = table[types]
         allow[~alive] = False
+        if bigram_allow is not None:
+            # Only token pairs the training dialect actually contains may follow one
+            # another.  None of the 4,405 holdout gold labels violates this, so it
+            # cannot remove a correct answer, while it rules out the 3.6% of
+            # predictions that are unseen pairs (`tools/bigram_audit.py`).
+            prev = seq[:, -1]
+            has_prev = prev != bos_id
+            if bool(has_prev.any()):
+                allow[has_prev] = allow[has_prev] & bigram_allow.to(device)[prev[has_prev]]
+        if dialect_mask:
+            # A bracketed stroke chain may only follow the operators the reference
+            # dialect ever uses before one.  Auditing 267 k training labels
+            # (`tools/dialect_audit.py`) leaves exactly two: ⿻ (25,126 times) and ⿴
+            # (15).  Every other operator-before-bracket form the decoder produced
+            # was therefore wrong by construction, and 419 of the best model's 1,258
+            # misses were exactly that shape.
+            prev = seq[:, -1]
+            bad_prev = gram.is_idc.to(device)[prev] & ~gram.op_allows_bracket.to(device)[prev]
+            if bool(bad_prev.any()):
+                allow[bad_prev] = allow[bad_prev] & ~gram.is_br_open.to(device)[None, :]
         cand = scores.unsqueeze(1) + logp.masked_fill(~allow, float("-inf"))
 
         flat = cand.view(B, beam * cand.shape[1])
