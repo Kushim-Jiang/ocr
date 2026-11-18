@@ -81,7 +81,8 @@ def pool_memory(mem: torch.Tensor, k: int) -> torch.Tensor:
 
 @torch.no_grad()
 def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_pool, len_alpha=0.0,
-            scales=None, dialect_filter=False, dialect_mask=False, bigram_allow=None):
+            scales=None, dialect_filter=False, dialect_mask=False, bigram_allow=None,
+            extras=None):
     """Decode each image; ``scales`` > one entry averages the views' distributions.
 
     A single scale is the production path.  With several, every view is encoded and
@@ -107,11 +108,19 @@ def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_po
                 ]
             ).to(device)
             mems.append(pool_memory(model.encoder(xb), mem_pool))
+        # Extra ensemble members see the same tensor: every model in this series is
+        # the same 224 px ViT-S, so no second resize is needed.
+        extra_mems = []
+        for m2, pool2 in (extras or []):
+            extra_mems.append([pool_memory(m2.encoder(xb), pool2)])
         seqs = constrained_beam(
             model, None, tok._id_to_token, tok.bos_id, tok.eos_id, beam=beam, max_len=max_len,
             grammar=gram, return_n=beam, len_alpha=len_alpha,
             memory=mems if len(mems) > 1 else mems[0], dialect_mask=dialect_mask,
             bigram_allow=bigram_allow,
+            parts=([(model, mems)]
+                   + list(zip([m2 for m2, _ in (extras or [])], extra_mems)))
+            if extras else None,
         )
         for e in seqs:
             if e and isinstance(e[0], int):
@@ -147,6 +156,9 @@ def main() -> None:
                          "e.g. 1.0 1.15 (224 px and 256 px for a 16-px ViT)")
     ap.add_argument("--len-alpha", type=float, default=0.0,
                     help="beam length normalisation: score / len**alpha (0 = raw log-prob)")
+    ap.add_argument("--ensemble", default="",
+                    help="comma-separated extra checkpoints whose per-step distributions are "
+                         "averaged with the primary one (same tokenizer required)")
     ap.add_argument("--out", default="", help="write per-row predictions as JSON here")
     args = ap.parse_args()
 
@@ -164,6 +176,22 @@ def main() -> None:
     size = a.get("image_size", 128)
     max_len = a.get("max_seq_len", 96)
     mem_pool = int(a.get("mem_pool", 1) or 1)
+
+    extras = []
+    for spec in [s for s in args.ensemble.split(",") if s]:
+        p2 = Path(spec)
+        ck2 = torch.load(p2, map_location=device, weights_only=False)
+        tok2 = IDSTokenizer.load_vocab(vocab_for(p2))
+        if tok2.vocab_size != tok.vocab_size:
+            raise SystemExit(f"{p2}: vocabulary size {tok2.vocab_size} != {tok.vocab_size}")
+        m2 = IDSOCRModel(
+            vocab_size=tok2.vocab_size, bos_id=tok2.bos_id, eos_id=tok2.eos_id, pad_id=tok2.pad_id,
+            **model_kwargs_from_checkpoint(ck2),
+        ).to(device).eval()
+        m2.load_state_dict(ck2["model_state_dict"])
+        extras.append((m2, int((ck2.get("args") or {}).get("mem_pool", 1) or 1)))
+    if extras:
+        print(f"ensemble: {ckpt.stem} + " + " + ".join(str(i) for i in range(len(extras))), flush=True)
     root = ROOTS[args.source]
     rows = [json.loads(l) for l in (root / "labels_extj.jsonl").read_text(encoding="utf-8").splitlines() if l]
     if args.n:
@@ -182,7 +210,7 @@ def main() -> None:
     preds = predict(model, tok, gram, images, size, max_len, args.beam, args.batch, device,
                     mem_pool, len_alpha=args.len_alpha, scales=args.tta_scales,
                     dialect_filter=args.dialect_filter, dialect_mask=args.dialect_mask,
-                    bigram_allow=bigram_allow)
+                    bigram_allow=bigram_allow, extras=extras)
 
     hits_char = hits_ids = hits_exact = hits_any_char = hits_any_ids = 0
     dump = []

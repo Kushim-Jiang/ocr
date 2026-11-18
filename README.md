@@ -242,14 +242,14 @@ For the generative trainer behind the current models, see
 
 ### Current result
 
-The current best checkpoint is `temp/gen/vitprim_best.pt` (25 M: ImageNet-21k
-ViT-S/16 encoder, 3×256 decoder, **380-token vocabulary**). On the full 4,405-row
-Ext J holdout, with the same equivalence table used for every external comparison
-(`tools/eval_vs.py`, beam 4):
+The current best checkpoint is `temp/gen/vitnest2_best.pt` (25 M: ImageNet-21k
+ViT-S/16 encoder, 3×256 decoder, **380-token vocabulary**, trained with multi-level
+counterfactual compositions). On the full 4,405-row Ext J holdout, with the same
+equivalence table used for every external comparison (`tools/eval_vs.py`, beam 4):
 
 | system | `vs_char` | `vs_ids` | zero-shot |
 | ------ | --: | --: | --- |
-| **this repo, `vitprim_best`** | **0.9244** | **0.8754** | yes |
+| **this repo, `vitnest2_best`** | **0.9344** | **0.8883** | yes |
 | GlyphStudio 0.1.0, IDS branch | 0.9646 | 0.7432 | no (trained on the holdout characters) |
 | GlyphStudio 0.1.0, unicode head | 0.9982 | 0.9734 | no (closed 101,997-way classifier) |
 | han2ids v0.5 | 0.7753 | 0.6218 | yes |
@@ -260,7 +260,11 @@ never rebuilt it, so **23.7% of the holdout labels could not be produced by any
 token sequence**. Adding the 145 primitives the *training* labels use as single
 tokens (`tools/build_vocab_primitives.py`, 235 → 380, old ids unchanged, all 47
 holdout primitives already occur in training) takes the training round-trip from 77%
-to 100% and moves `vs_char` from 0.7144 to 0.9244. Full analysis:
+to 100% and moves `vs_char` from 0.7144 to 0.9244. Structural data bought the rest:
+`tools/leaf_coverage.py` shows every holdout leaf already occurs in training, so the
+task is unseen *arrangements*, and `tools/gen_compose_nested.py` renders real trees
+(operator at the root, children that are leaves or further operators) rather than the
+flat two-part compositions. Full analysis:
 [`docs/2026-11-17-exceeding-report.md`](docs/2026-11-17-exceeding-report.md) §6.7.
 
 ## Judging a checkpoint

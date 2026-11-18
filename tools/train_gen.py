@@ -1465,8 +1465,12 @@ def main() -> None:
                 pool_rows += [
                     json.loads(ln) for ln in Path(spec).read_text(encoding="utf-8").splitlines() if ln
                 ]
+        # A synthetic row has an id but no character it stands for, so `composed`
+        # is empty by construction; requiring it silently dropped every generated
+        # corpus (measured: 200 k nested rows became 0) while the run still looked
+        # healthy.  The Ext J exclusion only applies to rows that name a character.
         pool_rows = [
-            e for e in pool_rows if e.get("ids") and e.get("composed") and not is_extj(e["composed"])
+            e for e in pool_rows if e.get("ids") and not is_extj(e.get("composed") or "")
         ]
         random.Random(args.seed + 1).shuffle(pool_rows)
         mix_rows = pool_rows[: args.mix_rows] if args.mix_rows else pool_rows

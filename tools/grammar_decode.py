@@ -238,6 +238,7 @@ def constrained_beam(
     diverse: bool = False,
     dialect_mask: bool = False,
     bigram_allow: torch.Tensor | None = None,
+    parts: list | None = None,
 ):
     """Beam search over well-formed IDS only; returns sequences ending in EOS.
 
@@ -257,10 +258,18 @@ def constrained_beam(
     # `images` may be None when the caller already has the memory (e.g. several
     # test-time views); take the device and batch size from whatever is present.
     probe = memory if memory is not None else images
+    if probe is None and parts:
+        probe = parts[0][1][0]
     if isinstance(probe, (list, tuple)):
         probe = probe[0]
     device = probe.device
     B = images.shape[0] if images is not None else probe.shape[0]
+
+    # Ensemble members carry their own weights *and* their own memory, so their rows
+    # have to be expanded by the beam exactly like the primary model's do.
+    if parts is not None:
+        parts = [(m, [mm.repeat_interleave(beam, dim=0) for mm in mlist])
+                 for m, mlist in parts]
 
     # One memory tensor, or several views of the same image.  With several, the
     # per-step distribution is the mean of the views' probabilities: an average of
@@ -283,7 +292,25 @@ def constrained_beam(
             break
         T = seq.shape[1]
         cmask = model.decoder._causal_mask(T, device)
-        if len(mems) == 1:
+        if parts is not None:
+            # Different *models* on the same tokenizer: average their per-step
+            # probabilities.  This is an ensemble, not a view average -- each part
+            # carries its own weights and its own memory, so the decoders disagree
+            # and the mean is a better-calibrated distribution than either alone.
+            probs = None
+            n_parts = 0
+            for m, mlist in parts:
+                cm = m.decoder._causal_mask(T, device)
+                for mem in mlist:
+                    x = m.decoder.token_embed(seq) + m.decoder.pos_embed[:, :T, :]
+                    for block in m.decoder.blocks:
+                        x = block(x, mem, self_mask=cm)
+                    logits = m.decoder.lm_head(m.decoder.norm(x))[:, -1, :]
+                    p = torch.softmax(logits.float(), dim=-1)
+                    probs = p if probs is None else probs + p
+                    n_parts += 1
+            logp = torch.log(probs / n_parts + 1e-9)
+        elif len(mems) == 1:
             x = model.decoder.token_embed(seq) + model.decoder.pos_embed[:, :T, :]
             for block in model.decoder.blocks:
                 x = block(x, mems[0], self_mask=cmask)

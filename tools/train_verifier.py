@@ -1,190 +1,192 @@
-"""Cross-encoder verifier: rescore the retrieval model's top-k candidates.
+"""Train the verifier on the generator's own beam alternatives.
 
-The retrieval model reaches top-1 0.9975 / top-3 1.0000 on Ext J: the correct
-answer is always among a handful of candidates, but a bilinear (dot-product)
-score cannot always rank it first.  This trains a small cross-encoder on top of
-the frozen encoders:
+Each row is one image, its gold label and the non-equivalent spellings the beam
+produced.  The verifier learns to put the gold first; at decode time it replaces the
+generator's likelihood ranking with its own.  That is where the headroom is: rank-1
+`vs_char` is 0.9319 while the beam-4 pool holds an equivalent answer for 0.9607.
 
-    score(image, ids) = MLP([z_i, z_t, z_i*z_t, |z_i - z_t|])
+The objective is a single cross-entropy over the batch: for image *i* the gold sits at
+column ``i*K`` of a score matrix that also contains every other image's alternatives,
+so the verifier has to prefer the right *spelling* and reject labels that belong to
+other glyphs.
 
-trained on hard negatives mined from the training blocks, i.e. exactly the
-characters the retrieval model confuses.  Nothing about Ext J is used.
-
-Usage::
-
-    python -m tools.train_verifier --ckpt checkpoints/retrieval_s96.pt --size 96
+    python -m tools.train_verifier --pairs temp/gen/rerank_train.jsonl --epochs 3
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
+import random
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
-from torch import nn
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.eval_retrieval import encode_with_vocab, load_member
-from tools.retrieval_ids import build_index
+from model.model import IDSOCRModel, model_kwargs_from_checkpoint  # noqa: E402
+from model.tokenizer import IDSTokenizer  # noqa: E402
+
+
+class LabelEncoder(nn.Module):
+    def __init__(self, vocab: int, dim: int = 256, depth: int = 2, heads: int = 4, max_len: int = 96):
+        super().__init__()
+        self.embed = nn.Embedding(vocab, dim, padding_idx=0)
+        self.pos = nn.Parameter(torch.zeros(1, max_len, dim))
+        nn.init.trunc_normal_(self.pos, std=0.02)
+        layer = nn.TransformerEncoderLayer(dim, heads, dim * 2, dropout=0.0, batch_first=True,
+                                           activation="gelu", norm_first=True)
+        self.body = nn.TransformerEncoder(layer, depth)
+        self.norm = nn.LayerNorm(dim)
+
+    def forward(self, ids: torch.Tensor, pad: int) -> torch.Tensor:
+        mask = ids.eq(pad)
+        x = self.embed(ids) + self.pos[:, : ids.shape[1]]
+        h = self.norm(self.body(x, src_key_padding_mask=mask))
+        keep = (~mask).float().unsqueeze(-1)
+        return (h * keep).sum(1) / keep.sum(1).clamp(min=1.0)
 
 
 class Verifier(nn.Module):
-    def __init__(self, dim: int = 256, hidden: int = 256):
+    """Score (image, label) pairs; the image side is the frozen generator encoder."""
+
+    def __init__(self, encoder: nn.Module, vocab: int, dim: int = 256):
         super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(dim * 4, hidden),
-            nn.GELU(),
-            nn.Dropout(0.1),
-            nn.Linear(hidden, hidden),
-            nn.GELU(),
-            nn.Linear(hidden, 1),
-        )
+        self.encoder = encoder
+        for p in self.encoder.parameters():
+            p.requires_grad_(False)
+        self.text = LabelEncoder(vocab, dim=dim)
+        self.img_proj = nn.Linear(dim, dim)
+        self.txt_proj = nn.Linear(dim, dim)
+        self.logit_scale = nn.Parameter(torch.tensor(math.log(1 / 0.07)))
 
-    def forward(self, zi, zt):
-        f = torch.cat([zi, zt, zi * zt, (zi - zt).abs()], dim=-1)
-        return self.net(f).squeeze(-1)
+    def image_vec(self, xb: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            mem = self.encoder(xb)
+        return self.img_proj(mem.mean(1))
 
-
-@torch.no_grad()
-def encode_images(img_enc, arr, device, size: int, batch: int = 512):
-    out = []
-    for s in range(0, len(arr), batch):
-        xb = torch.from_numpy(np.ascontiguousarray(arr[s : s + batch])).float().to(device)
-        out.append(img_enc(xb.unsqueeze(1)))
-    return torch.cat(out)
+    def text_vec(self, ids: torch.Tensor, pad: int) -> torch.Tensor:
+        return self.txt_proj(self.text(ids, pad))
 
 
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ckpt", default="checkpoints/retrieval_s96.pt")
-    ap.add_argument("--size", type=int, default=96)
-    ap.add_argument("--width", type=int, default=32)
-    ap.add_argument("--depth", type=int, default=5)
-    ap.add_argument("--legacy", type=int, default=0)
-    ap.add_argument("--root", default="data_codecharts")
-    ap.add_argument("--train-labels", default="labels_c150.jsonl")
-    ap.add_argument("--holdout-labels", default="labels_extj.jsonl")
-    ap.add_argument("--cache", default="temp/retr")
-    ap.add_argument("--max-seq", type=int, default=64)
-    ap.add_argument("--hard-negs", type=int, default=3)
-    ap.add_argument("--max-images", type=int, default=150000)
-    ap.add_argument("--epochs", type=int, default=6)
-    ap.add_argument("--batch", type=int, default=1024)
+    ap.add_argument("--pairs", default="temp/gen/rerank_train.jsonl")
+    ap.add_argument("--gen", default="temp/gen/vitprim2_best.pt")
+    ap.add_argument("--vocab", default="temp/gen/s1_vocab_prim.txt")
+    ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--batch", type=int, default=16, help="images per step")
     ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--out", default="checkpoints/verifier.pt")
+    ap.add_argument("--image-size", type=int, default=224)
+    ap.add_argument("--holdout", type=int, default=1500)
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--out", default="temp/gen/verifier.pt")
     args = ap.parse_args()
 
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    tok = IDSTokenizer.load_vocab(Path(args.vocab))
+    ck = torch.load(args.gen, map_location=device, weights_only=False)
+    gen = IDSOCRModel(vocab_size=tok.vocab_size, bos_id=tok.bos_id, eos_id=tok.eos_id,
+                      pad_id=tok.pad_id, **model_kwargs_from_checkpoint(ck)).to(device).eval()
+    gen.load_state_dict(ck["model_state_dict"])
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    root, cache = Path(args.root), Path(args.cache)
+    rows = [json.loads(l) for l in Path(args.pairs).read_text(encoding="utf-8").splitlines() if l]
+    if args.limit:
+        rows = rows[: args.limit]
+    random.Random(0).shuffle(rows)
+    hold, train = rows[: args.holdout], rows[args.holdout :]
+    print(f"{len(train)} train / {len(hold)} holdout pairs", flush=True)
 
-    tr_arr, tr_ci, tr_meta = build_index(root, args.train_labels, args.size, cache / f"train_{args.size}.npy")
-    ho_arr, ho_ci, ho_meta = build_index(root, args.holdout_labels, args.size, cache / f"extj_{args.size}.npy")
-    img_enc, txt_enc, vocab = load_member(args.ckpt, device, args.width, args.depth)
-    print(f"train imgs {len(tr_ci)} chars {len(tr_meta['chars'])} | extj imgs {len(ho_ci)} chars {len(ho_meta['chars'])}")
+    model = Verifier(gen.encoder, tok.vocab_size).to(device)
+    params = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.01)
+    steps = max(1, len(train) // args.batch)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=steps * args.epochs,
+                                                pct_start=0.1)
+    pad = tok.pad_id
 
-    tr_text, tr_mask = encode_with_vocab(tr_meta["ids"], vocab, args.max_seq, bool(args.legacy))
-    ho_text, ho_mask = encode_with_vocab(ho_meta["ids"], vocab, args.max_seq, bool(args.legacy))
-    tr_text, tr_mask = tr_text.to(device), tr_mask.to(device)
-    ho_text, ho_mask = ho_text.to(device), ho_mask.to(device)
+    def encode(texts: list[str]) -> torch.Tensor:
+        ids = [tok.encode(t, max_len=96) for t in texts]
+        width = max(len(s) for s in ids)
+        lb = torch.full((len(ids), width), pad, dtype=torch.long)
+        for i, s in enumerate(ids):
+            lb[i, : len(s)] = torch.tensor(s, dtype=torch.long)
+        return lb.to(device)
 
-    print("encoding training images ...")
-    t0 = time.time()
-    if args.max_images and args.max_images < len(tr_ci):
-        rng = np.random.RandomState(0)
-        sel = rng.choice(len(tr_ci), args.max_images, replace=False)
-        sel.sort()
-        sub_arr = tr_arr[sel]
-        sub_ci = tr_ci[sel]
-    else:
-        sub_arr, sub_ci = tr_arr, tr_ci
-    zi_tr = encode_images(img_enc, sub_arr, device, args.size)
-    print(f"  {len(zi_tr)} images in {time.time()-t0:.0f}s")
+    def image_batch(chunk: list[dict]) -> torch.Tensor:
+        xs = []
+        for r in chunk:
+            a = np.asarray(Image.open(r["file"]).convert("L").resize(
+                (args.image_size, args.image_size), Image.BILINEAR), dtype=np.float32)
+            xs.append(torch.from_numpy(a / 127.5 - 1.0)[None])
+        return torch.stack(xs).to(device)
 
-    print("encoding training texts ...")
-    with torch.no_grad():
-        zt_tr = txt_enc(tr_text, tr_mask)
+    def step_loss(chunk: list[dict]) -> tuple[torch.Tensor, int]:
+        xb = image_batch(chunk)
+        iv = F.normalize(model.image_vec(xb), dim=-1)
+        texts, k = [], 0
+        for r in chunk:
+            cands = [r["gold"]] + r["cands"][:3]
+            k = max(k, len(cands))
+        for r in chunk:
+            cands = ([r["gold"]] + r["cands"][:3])
+            cands = cands + [r["gold"]] * (k - len(cands))  # pad a short list with its own gold
+            texts.extend(cands)
+        tv = F.normalize(model.text_vec(encode(texts), pad), dim=-1)
+        logits = model.logit_scale.exp() * iv @ tv.T
+        target = torch.arange(len(chunk), device=device) * k
+        return F.cross_entropy(logits, target), k
 
-    # mine hard negatives
-    print("mining hard negatives ...")
-    truth = torch.from_numpy(np.asarray(sub_ci)).to(device)
-    pairs_i = [zi_tr]
-    pairs_t = [zt_tr[truth]]
-    labels = [torch.ones(len(zi_tr), device=device)]
-    k = args.hard_negs
-    for s in range(0, len(zi_tr), 4096):
-        sim = zi_tr[s : s + 4096] @ zt_tr.t()
-        sim[torch.arange(sim.shape[0], device=device), truth[s : s + 4096]] = -1e4
-        top = sim.topk(k, dim=1).indices
-        for j in range(k):
-            pairs_t.append(zt_tr[top[:, j]])
-            pairs_i.append(zi_tr[s : s + 4096])
-            labels.append(torch.zeros(sim.shape[0], device=device))
-    ZI = torch.cat(pairs_i)
-    ZT = torch.cat(pairs_t)
-    Y = torch.cat(labels)
-    print(f"  {len(Y)} pairs ({int(Y.sum())} positive)")
+    @torch.no_grad()
+    def evaluate(n: int = 800) -> tuple[float, float, int]:
+        model.eval()
+        chunk = hold[:n]
+        picks = gold_first = 0
+        for r in chunk:
+            texts = [r["gold"]] + r["cands"]
+            iv = F.normalize(model.image_vec(image_batch([r])), dim=-1)
+            tv = F.normalize(model.text_vec(encode(texts), pad), dim=-1)
+            s = (iv @ tv.T).squeeze(0)
+            picks += int(s.argmax().item() == 0)
+            gold_first += int(s[0] >= s[1:].max())
+        return picks / len(chunk), gold_first / len(chunk), len(chunk)
 
-    model = Verifier().to(device)
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
-    steps = args.epochs * (len(Y) // args.batch)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=max(1, steps))
-    perm = torch.randperm(len(Y), device=device)
-    for epoch in range(1, args.epochs + 1):
+    for ep in range(args.epochs):
+        t0 = time.time()
         model.train()
-        idx = torch.randperm(len(Y), device=device)
-        correct = total = 0
-        run = 0.0
-        for s in range(0, len(idx) - args.batch, args.batch):
-            b = idx[s : s + args.batch]
-            logit = model(ZI[b], ZT[b])
-            loss = F.binary_cross_entropy_with_logits(logit, Y[b])
+        random.shuffle(train)
+        run, seen = 0.0, 0
+        for i in range(steps):
+            chunk = train[i * args.batch : (i + 1) * args.batch]
+            if len(chunk) < 2:
+                continue
+            loss, _ = step_loss(chunk)
             opt.zero_grad(set_to_none=True)
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step()
             sched.step()
-            run += loss.item() * len(b)
-            total += len(b)
-            correct += ((logit > 0).float() == Y[b]).sum().item()
-        print(f"epoch {epoch}: loss {run/total:.4f} pair-acc {correct/total:.4f}", flush=True)
-    del perm
-
-    # ── evaluate on Ext J: rerank top-k ────────────────────────────
-    model.eval()
-    with torch.no_grad():
-        zi_ho = encode_images(img_enc, ho_arr, device, args.size)
-        zt_ho = txt_enc(ho_text, ho_mask)
-        sim = zi_ho @ zt_ho.t()
-        ho_truth = torch.from_numpy(np.asarray(ho_ci)).to(device)
-        for K in (1, 3, 5, 10):
-            top = sim.topk(K, dim=1).indices
-            base = (top[:, 0] == ho_truth).float().mean().item()
-            oracle = (top == ho_truth[:, None]).any(1).float().mean().item()
-            # rescore the K candidates with the verifier
-            B = zi_ho.shape[0]
-            scores = torch.empty(B, K, device=device)
-            for j in range(K):
-                scores[:, j] = model(zi_ho, zt_ho[top[:, j]])
-            picked = top[torch.arange(B, device=device), scores.argmax(1)]
-            rer = (picked == ho_truth).float().mean().item()
-            print(f"  top-{K:2d}: retrieval {base:.4f}   oracle {oracle:.4f}   +verifier {rer:.4f}")
-
-        top = sim.topk(5, dim=1).indices
-        scores = torch.stack([model(zi_ho, zt_ho[top[:, j]]) for j in range(5)], 1)
-        picked = top[torch.arange(len(top), device=device), scores.argmax(1)]
-        n_err = int((picked != ho_truth).sum())
-        print(f"\nExt J final: {1 - n_err/len(ho_truth):.4f}  ({n_err} errors / {len(ho_truth)})")
-
-    torch.save({"state_dict": model.state_dict(), "dim": 256}, args.out)
-    print(f"saved {args.out}")
+            run += float(loss)
+            seen += 1
+            if seen % 100 == 0:
+                print(f"  e{ep + 1} {i + 1}/{steps} loss {run / 100:.4f} ({(time.time() - t0):.0f}s)",
+                      flush=True)
+                run = 0.0
+        acc, rank1, n = evaluate()
+        print(f"epoch {ep + 1}: holdout picks gold {acc:.3f} (rank-1 would be {rank1:.3f}) n={n} "
+              f"({time.time() - t0:.0f}s)", flush=True)
+        torch.save({"model_state_dict": model.state_dict(),
+                    "args": {"gen": args.gen, "vocab": args.vocab, "image_size": args.image_size}},
+                   args.out)
+        print(f"  -> {args.out}", flush=True)
 
 
 if __name__ == "__main__":
