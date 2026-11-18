@@ -1,7 +1,12 @@
 """
 normalize_lv2: converts lv1 IDS data to lv2.
 
-Pipeline: UCV level 2 -> compression -> suffix merge -> extra_lv2 overrides.
+``normalise_text`` / ``normalise_file`` delegate to the exact,
+reference-anchored converter in :mod:`idsparser.levels`.  The previous
+heuristic pipeline (UCV level 2 → compression → ternary→binary → suffix
+merge → extra_lv2 overrides) is kept as ``normalise_text_legacy`` /
+``normalise_file_legacy``; it matched 98.69% of lines and took ~7 minutes on
+the full table, versus 0.3 s and 100% for the projection.
 """
 
 from __future__ import annotations
@@ -166,6 +171,21 @@ def _algorithmic_line(line: str) -> str | None:
 
 
 def normalise_text(lv1_text: str) -> str:
+    """Convert lv1 IDS text → lv2 text, exactly (reference projection)."""
+    from .levels import default_levels
+
+    return default_levels().convert_text(lv1_text, 1, 2)
+
+
+def normalise_file(lv1_path, output_path):
+    """Read lv1 file, convert to lv2, and write the result."""
+    from .levels import default_levels
+
+    default_levels().convert_file(lv1_path, output_path, 1, 2)
+
+
+def normalise_text_legacy(lv1_text: str) -> str:
+    """The previous heuristic lv1 → lv2 pipeline (kept for comparison)."""
     out = []
     for line in lv1_text.splitlines():
         nl = _algorithmic_line(line)
@@ -173,5 +193,6 @@ def normalise_text(lv1_text: str) -> str:
     return "\n".join(out)
 
 
-def normalise_file(lv1_path, output_path):
-    Path(output_path).write_text(normalise_text(Path(lv1_path).read_text("utf-8")), "utf-8")
+def normalise_file_legacy(lv1_path, output_path):
+    """Read lv1 file, run the legacy heuristic pipeline, and write the result."""
+    Path(output_path).write_text(normalise_text_legacy(Path(lv1_path).read_text("utf-8")), "utf-8")

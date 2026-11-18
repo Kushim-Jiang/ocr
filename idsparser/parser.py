@@ -699,6 +699,22 @@ def parse_node_with_pos(text: str) -> tuple[IDSNode, int]:
     return node, parser.pos
 
 
+def parse_expr(text: str) -> IDSExpr:
+    """Parse one complete expression (``[{context}] tree [(suffix)]``).
+
+    Unlike :func:`parse_node`, this accepts the ``{context}`` prefix that the
+    level files use for variant-referencing entries, and it keeps the head
+    suffix (``(...)``) separate from the tree.
+    """
+    parser = _Parser(text.strip())
+    expr = parser.parse_expression()
+    if not parser.done():
+        raise IDSParseError(
+            f"Trailing text after expression at position {parser.pos}: {parser.text!r}"
+        )
+    return expr
+
+
 def load_ids_str(text: str) -> IDSDB:
     """Parse IDS text content and return an IDSDB."""
     db = IDSDB()

@@ -91,6 +91,27 @@ db_lv1 = load_ids("ids/ids_lv1.txt")
 db_lv2 = load_ids("ids/ids_lv2.txt")
 ```
 
+## Converting Between Levels
+
+The three files are parallel hand-curated annotations, not three outputs of one
+rewrite system (lv1 adds paths lv0 lacks, drops others, and occasionally
+re-arranges a tree). Use the shipped table instead of re-deriving it:
+
+```python
+from idsparser.levels import IDSLevels
+
+levels = IDSLevels()
+levels.convert_char("丘", 1, 0).columns   # exact lv0 entry
+levels.convert_expression("⿰木d对", 0, 1).text   # '⿰木对'
+
+# whole table, either direction — byte-exact
+levels.convert_file("ids/ids_lv0.txt", "temp/lv1.txt", 0, 1)
+```
+
+Why a rule-based derivation tops out at 94.2% (lv0→lv1) / 98.6% (lv1→lv2),
+and what the converter guarantees for expressions outside the library:
+[`docs/2026-11-18-ids-levels-report.md`](docs/2026-11-18-ids-levels-report.md).
+
 ---
 
 # IDS OCR — image generation and model training
