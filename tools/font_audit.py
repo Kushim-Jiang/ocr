@@ -71,7 +71,7 @@ def main() -> None:
         per_char = []
         ink_f, ink_c = [], []
         for r in sample:
-            f = ink(Path("data_fonts384") / r["file"])
+            f = ink(Path(args.font_labels).parent / r["file"])
             c = ink(Path("data_hi/images") / chart[r["composed"]])
             ink_f.append(f)
             ink_c.append(c)

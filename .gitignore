@@ -41,3 +41,4 @@ training_log.jsonl
 # Logs & sync archives
 *.log
 sync_*.tar.gz
+data_fonts384b/

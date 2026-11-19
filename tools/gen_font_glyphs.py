@@ -132,6 +132,9 @@ def main() -> None:
     ap.add_argument("--per-font", type=int, default=40000)
     ap.add_argument("--limit-fonts", type=int, default=0)
     ap.add_argument("--min-chars", type=int, default=5000, help="skip fonts below this coverage")
+    ap.add_argument("--skip-done", default="",
+                    help="an existing render dir; fonts that already have a subdirectory there are "
+                         "skipped, so adding styles costs only the new ones")
     ap.add_argument("--coverage", type=float, default=COVERAGE,
                     help="glyph extent as a fraction of the frame; 0.708 is what the codechart corpus measures")
     args = ap.parse_args()
@@ -148,7 +151,14 @@ def main() -> None:
     print(f"{len(fonts)} font files", flush=True)
 
     jobs = []
+    done = set()
+    if args.skip_done:
+        done = {p.name for p in Path(args.skip_done, "images").glob("*") if p.is_dir()}
+        print(f"{len(done)} fonts already rendered in {args.skip_done}", flush=True)
     for path in fonts:
+        font_id = Path(path).parent.name + "_" + path.stem
+        if font_id in done:
+            continue
         cmap = font_cmap(str(path))
         have = [c for c in chars if ord(c) in cmap]
         if len(have) < args.min_chars:
@@ -172,6 +182,7 @@ def main() -> None:
 
     # Merge the shards into one labels file with the ids joined from the inventory.
     out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
     merged = out / "labels.jsonl"
     with merged.open("w", encoding="utf-8") as f:
         for shard in sorted((out / "shards").glob("*.jsonl")):

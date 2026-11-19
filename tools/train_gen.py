@@ -1190,9 +1190,17 @@ class CandidateCache:
         with tmp.open("w", encoding="utf-8") as fout:
             for start in range(0, len(rows), batch_size):
                 chunk = rows[start : start + batch_size]
-                images = torch.stack(
-                    [tf(Image.open(root / e["file"]).convert("L")) for e in chunk]
-                ).to(device)
+                # `root` may be several image roots (codechart + fonts + a synthetic
+                # corpus); resolve each row against the first one that has it, which is
+                # the same rule the dataset loader uses.
+                def _open(e):
+                    for base in (root if isinstance(root, (list, tuple)) else [root]):
+                        p = Path(base) / e["file"]
+                        if p.exists():
+                            return Image.open(p).convert("L")
+                    raise FileNotFoundError(e["file"])
+
+                images = torch.stack([tf(_open(e)) for e in chunk]).to(device)
                 cands = constrained_beam(
                     model,
                     images,
@@ -1340,6 +1348,10 @@ def main() -> None:
                          "``file`` paths are resolved under --extra-images, which is how the "
                          "style-diversity renders (tools/gen_font_glyphs.py) are mixed in without "
                          "copying 600k images next to the codecharts")
+    ap.add_argument("--allow-extj-mix", action="store_true",
+                    help="DO NOT USE for the zero-shot headline: lets mix rows name Ext J "
+                         "characters, which reproduces GlyphStudio's own exposure protocol so "
+                         "that the size of that advantage can be measured and stated")
     ap.add_argument("--mix-rows", type=int, default=0,
                     help="how many rows to keep from --mix-labels (0 = all). Sampling is seeded, so "
                          "two runs that name the same number see the same subset")
@@ -1468,9 +1480,13 @@ def main() -> None:
         # A synthetic row has an id but no character it stands for, so `composed`
         # is empty by construction; requiring it silently dropped every generated
         # corpus (measured: 200 k nested rows became 0) while the run still looked
-        # healthy.  The Ext J exclusion only applies to rows that name a character.
+        # healthy.  The Ext J exclusion only applies to rows that name a character,
+        # and `--allow-extj-mix` exists only to reproduce GlyphStudio's own protocol
+        # (its IDS branch trains on the holdout characters) for a clearly labelled
+        # diagnostic; it must never be used for the zero-shot headline.
         pool_rows = [
-            e for e in pool_rows if e.get("ids") and not is_extj(e.get("composed") or "")
+            e for e in pool_rows
+            if e.get("ids") and (args.allow_extj_mix or not is_extj(e.get("composed") or ""))
         ]
         random.Random(args.seed + 1).shuffle(pool_rows)
         mix_rows = pool_rows[: args.mix_rows] if args.mix_rows else pool_rows
