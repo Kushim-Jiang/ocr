@@ -711,6 +711,27 @@ def encode(model, images: torch.Tensor, pool: int = 0) -> torch.Tensor:
     return memory
 
 
+_ACCEPT_MEMO: dict[tuple[str, str], bool] = {}
+
+
+def _accept_memo(accept, pred: str, gold: str) -> bool:
+    """Memoised ``accept(pred, gold)``.
+
+    ``same_glyph`` expands every character through all dictionary paths, so it costs
+    milliseconds; with K candidates per image and a batch of 40 it dominated the
+    structured step (measured: 13.4 s/step).  The candidate strings of a cached run do
+    not change between epochs, so the answer is a pure function of the pair and the
+    table turns those milliseconds into a dict lookup after the first pass.
+    """
+    key = (gold, pred)
+    hit = _ACCEPT_MEMO.get(key)
+    if hit is None:
+        hit = bool(accept(pred, gold))
+        if len(_ACCEPT_MEMO) < 500_000:
+            _ACCEPT_MEMO[key] = hit
+    return hit
+
+
 def _structured_step(
     model,
     images,
@@ -719,6 +740,8 @@ def _structured_step(
     device,
     cand_k: int = 4,
     margin: float = 0.5,
+    len_alpha: float = 0.6,
+    kl_beta: float = 1.0,
     accept=None,
     cached: list[list[str]] | None = None,
     diverse: bool = False,
@@ -743,8 +766,13 @@ def _structured_step(
     """
     from tools.target_set import same_glyph as _accept
 
+    # Only the built-in equivalence test is memoised.  A caller that injects its own
+    # acceptor (tests, experiments) gets exactly one call per (image, candidate), which
+    # is the documented contract.
+    memo = accept is None
     accept = accept or _accept
     B = images.shape[0]
+    tok_max = int(model.decoder.max_seq_len)
     was_training = model.training
     model.train()
     memory = encode(model, images, mem_pool)
@@ -777,7 +805,8 @@ def _structured_step(
         flat_texts = [tok.decode(c, strip_special=True) for c in tok_lists]
 
     logp = _score_candidates(
-        model, memory.repeat_interleave(cand_k, 0), tok_lists, tok, tok.vocab_size
+        model, memory.repeat_interleave(cand_k, 0), tok_lists, tok, tok.vocab_size,
+        len_alpha=len_alpha,
     ).view(B, cand_k)
     if not was_training:
         model.eval()
@@ -786,11 +815,28 @@ def _structured_step(
     for b in range(B):
         for k in range(cand_k):
             pred = flat_texts[b * cand_k + k]
-            if pred and accept(pred, golds[b]):
+            if pred and (accept(pred, golds[b]) if not memo else _accept_memo(accept, pred, golds[b])):
                 accepted[b, k] = True
 
     per_sample, has_pos = structural_margin_loss(logp, accepted, margin=margin)
-    loss = per_sample.mean()
+
+    # Anchor the ranking objective to the labels with plain CE on the same memory.
+    # Without it the margin term is free to move the whole distribution (measured:
+    # 0.9344 -> 0.0850 in one epoch, because an un-normalised log-probability makes
+    # shorter strings cheaper).  The anchor also gives every row a gradient,
+    # including rows whose beam contained no accepted candidate.
+    gids = torch.full((B, tok_max), tok.pad_id, dtype=torch.long, device=device)
+    for i, g in enumerate(golds):
+        enc = tok.encode(g, max_len=tok_max)[:tok_max]
+        gids[i, : len(enc)] = torch.tensor(enc, dtype=torch.long, device=device)
+    ginp, gtgt = gids[:, :-1], gids[:, 1:]
+    ce = F.cross_entropy(
+        model.decoder(ginp, memory).reshape(-1, tok.vocab_size),
+        gtgt.reshape(-1),
+        reduction="mean",
+        ignore_index=tok.pad_id,
+    )
+    loss = per_sample.mean() + kl_beta * ce
 
     # No candidate was accepted: fall back to plain CE on the canonical label so
     # the step still carries signal instead of teaching nothing.
@@ -878,6 +924,7 @@ def _score_candidates(
     cands: list[list[int]],
     tok,
     vocab: int,
+    len_alpha: float = 0.0,
 ) -> torch.Tensor:
     """Teacher-forced sequence log-probability of each candidate, with grad.
 
@@ -902,7 +949,16 @@ def _score_candidates(
         reduction="none",
         ignore_index=tok.pad_id,
     ).view(B, L)
-    return -nll.sum(dim=1)
+    total = -nll.sum(dim=1)
+    if len_alpha:
+        # Un-normalised log-probability makes 'shorter' cheaper than 'correct':
+        # measured, the margin objective collapsed a 0.9344 model to 0.0850 by
+        # emitting ever shorter strings.  Dividing by L**alpha puts candidates of
+        # different lengths on one scale (alpha = 1 is the usual length average).
+        lens = torch.tensor([max(1, len(c)) for c in cands], dtype=torch.float,
+                            device=total.device)
+        total = total / lens.clamp(min=1.0).pow(len_alpha)
+    return total
 
 
 def _marginal_step(
