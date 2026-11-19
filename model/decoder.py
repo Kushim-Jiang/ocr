@@ -71,6 +71,12 @@ class TransformerDecoder(nn.Module):
 
         self.token_embed = nn.Embedding(vocab_size, embed_dim)
         self.pos_embed = nn.Parameter(torch.randn(1, max_seq_len, embed_dim) * 0.02)
+        # Where in the frame the token being written belongs (model/ids_geom.py).  The
+        # final projection starts at zero so that loading an existing checkpoint is
+        # exact: the feature is learned from "no effect" rather than from noise.
+        self.bbox_mlp = nn.Sequential(nn.Linear(4, embed_dim), nn.GELU(), nn.Linear(embed_dim, embed_dim))
+        nn.init.zeros_(self.bbox_mlp[-1].weight)
+        nn.init.zeros_(self.bbox_mlp[-1].bias)
         self.dropout = nn.Dropout(dropout)
 
         self.blocks = nn.ModuleList([DecoderBlock(embed_dim, num_heads, dropout=dropout) for _ in range(depth)])
@@ -78,6 +84,10 @@ class TransformerDecoder(nn.Module):
         self.lm_head = nn.Linear(embed_dim, vocab_size)
 
         self._init_weights()
+        # ...and then keep the geometry branch a no-op: `_init_weights` walks every
+        # 2-D parameter, so zeroing before it would be undone by xavier.
+        nn.init.zeros_(self.bbox_mlp[-1].weight)
+        nn.init.zeros_(self.bbox_mlp[-1].bias)
 
     def _init_weights(self):
         for name, p in self.named_parameters():
@@ -97,6 +107,7 @@ class TransformerDecoder(nn.Module):
         tokens: torch.Tensor,
         memory: torch.Tensor,
         causal: bool = True,
+        bbox: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Forward pass over *tokens* conditioned on *memory*.
 
@@ -123,6 +134,8 @@ class TransformerDecoder(nn.Module):
         # Token + position embeddings
         x = self.token_embed(tokens)  # (B, T, D)
         x = x + self.pos_embed[:, :T, :]
+        if bbox is not None:
+            x = x + self.bbox_mlp(bbox[:, :T, :])
         x = self.dropout(x)
 
         mask = self._causal_mask(T, device) if causal else None

@@ -65,7 +65,7 @@ def _paths(root: Path, labels: str, n: int) -> list[Path]:
 
 def bench_ours(paths: list[Path], ckpt: Path, vocab: Path, beams: list[int], batch: int,
                repeat: int, pool_k: int = 1) -> list[dict]:
-    from model.model import IDSOCRModel, model_kwargs_from_checkpoint
+    from model.model import IDSOCRModel, model_kwargs_from_checkpoint, load_generator_state
     from model.tokenizer import IDSTokenizer
     from tools.grammar_decode import IdsGrammar, constrained_beam
 
@@ -74,7 +74,7 @@ def bench_ours(paths: list[Path], ckpt: Path, vocab: Path, beams: list[int], bat
     tok = IDSTokenizer.load_vocab(vocab)
     model = IDSOCRModel(vocab_size=tok.vocab_size, bos_id=tok.bos_id, eos_id=tok.eos_id,
                         pad_id=tok.pad_id, **model_kwargs_from_checkpoint(ck)).to(device).eval()
-    model.load_state_dict(ck["model_state_dict"])
+    load_generator_state(model, ck["model_state_dict"])
     args = ck.get("args") or {}
     size, max_len = args.get("image_size", 128), args.get("max_seq_len", 96)
     gram = IdsGrammar(tok._id_to_token, tok.eos_id)

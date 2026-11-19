@@ -41,7 +41,8 @@ from PIL import Image, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from model.model import IDSOCRModel
+from model.ids_geom import ROOT, prefix_boxes
+from model.model import IDSOCRModel, load_generator_state
 from model.tokenizer import IDSTokenizer
 from tools.grammar_decode import IDC_ARITY, IdsGrammar, constrained_beam
 from tools.target_set import canonical_form, same_glyph, target_set
@@ -601,6 +602,7 @@ class GlyphDS(Dataset):
         train: bool,
         pool: TargetPool | None = None,
         stroke_jitter: float = 0.0,
+        with_bbox: bool = False,
     ):
         self.rows = rows
         # One or more image roots.  The second root exists because the style-
@@ -621,6 +623,7 @@ class GlyphDS(Dataset):
         # the encoder indifferent to that axis, and unlike the style reweighting
         # experiment it changes the input rather than the sampling frequency.
         self.stroke_jitter = stroke_jitter if train else 0.0
+        self.with_bbox = with_bbox
         if train:
             self.tf = transforms.Compose(
                 [
@@ -665,6 +668,18 @@ class GlyphDS(Dataset):
             x = jitter_stroke_weight(x)
         item = {"image": x, "tokens": torch.tensor(ids, dtype=torch.long), "index": i,
                 "ids": e["ids"], "file": e["file"]}
+        if self.with_bbox:
+            # Where each written token belongs in the frame, from the gold prefix
+            # (model/ids_geom.py).  Computed from the token strings, so it works for
+            # every corpus without touching the label files.
+            names = [self.tok._id_to_token[int(t)] for t in ids]
+            drop = {self.tok.bos_id, self.tok.eos_id, self.tok.pad_id}
+            keep = [n for n, t in zip(names, ids) if int(t) not in drop]
+            boxes = prefix_boxes(keep)
+            full = [ROOT] * len(ids)
+            if keep:
+                full[len(ids) - len(keep):] = boxes
+            item["bbox"] = torch.tensor(full, dtype=torch.float)
         if self.pool is not None:
             p = self.pool
             buf = torch.full((p.P, p.L), p.pad, dtype=torch.long)
@@ -1389,6 +1404,11 @@ def main() -> None:
     ap.add_argument("--style-hi", type=float, default=4.0,
                     help="cap on a style's sampling weight (guard against over-fitting a "
                          "narrow subset)")
+    ap.add_argument("--bbox", action="store_true",
+                    help="give the decoder the box the token being written occupies, derived from "
+                         "the IDS prefix (model/ids_geom.py). The branch is zero-initialised, so "
+                         "warm-starting an existing checkpoint is bit-exact and the geometry is "
+                         "learned from no effect")
     ap.add_argument("--stroke-jitter", type=float, default=0.0,
                     help="probability of a one-pixel stroke-weight change per sample. The "
                          "measured gap is image variation, not character novelty (fit 0.9950 "
@@ -1614,7 +1634,7 @@ def main() -> None:
     # evaluation datasets keep the unexpanded rows: they must score whole glyphs.
     train_fit_rows = expand_crop_rows(train_rows, tok, args.max_seq_len, args.crop_aug)
     train_ds = GlyphDS(train_fit_rows, img_dirs, tok, args.image_size, args.max_seq_len, True,
-                       stroke_jitter=args.stroke_jitter)
+                       stroke_jitter=args.stroke_jitter, with_bbox=args.bbox)
     va_ds = GlyphDS(
         val_rows[: args.eval_samples], img_dirs, tok, args.image_size, args.max_seq_len, False
     )
@@ -1712,6 +1732,7 @@ def main() -> None:
         enc_vit=args.enc_vit,
         enc_vit_name=args.enc_vit_model,
     ).to(device)
+    model.uses_bbox = bool(args.bbox)
     # Record the resolved architecture so a checkpoint always rebuilds as itself.
     args.enc_depths = list(model.enc_depths)
     _grid = model.encoder.out_grid
@@ -1748,7 +1769,7 @@ def main() -> None:
     stage2_on = False
     if args.resume:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
-        model.load_state_dict(ck["model_state_dict"])
+        load_generator_state(model, ck["model_state_dict"])
         if "optimizer" in ck:
             opt.load_state_dict(ck["optimizer"])
         if "scheduler" in ck:
@@ -1823,6 +1844,8 @@ def main() -> None:
         for batch in active_loader:
             images = batch["image"].to(device, non_blocking=True)
             tokens = batch["tokens"].to(device, non_blocking=True)
+            if args.bbox and "bbox" in batch:
+                batch["bbox"] = batch["bbox"].to(device, non_blocking=True)
             if (nb % args.accum) == 0:
                 opt.zero_grad(set_to_none=True)
             if use_margin:
@@ -1880,7 +1903,8 @@ def main() -> None:
                     take[:, 0] = False
                     inp = torch.where(take, own, inp)
                 with autocast():
-                    logits = model(images, inp)
+                    logits = model(images, inp,
+                                   bbox=batch.get("bbox") if args.bbox else None)
                 loss = F.cross_entropy(
                     logits.reshape(-1, logits.size(-1)), tgt.reshape(-1), ignore_index=tok.pad_id
                 )

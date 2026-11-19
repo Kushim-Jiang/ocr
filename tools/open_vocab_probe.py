@@ -83,7 +83,7 @@ def run_gs(images: list[Image.Image], beam: int = 5):
 
 @torch.inference_mode()
 def run_ours(images: list[Image.Image], ckpt: str, vocab: str, beam: int = 4, batch: int = 6):
-    from model.model import IDSOCRModel, model_kwargs_from_checkpoint
+    from model.model import IDSOCRModel, model_kwargs_from_checkpoint, load_generator_state
     from model.tokenizer import IDSTokenizer
     from tools.grammar_decode import IdsGrammar, constrained_beam
 
@@ -92,7 +92,7 @@ def run_ours(images: list[Image.Image], ckpt: str, vocab: str, beam: int = 4, ba
     tok = IDSTokenizer.load_vocab(ROOT / vocab)
     model = IDSOCRModel(vocab_size=tok.vocab_size, bos_id=tok.bos_id, eos_id=tok.eos_id,
                         pad_id=tok.pad_id, **model_kwargs_from_checkpoint(ck)).to(device).eval()
-    model.load_state_dict(ck["model_state_dict"])
+    load_generator_state(model, ck["model_state_dict"])
     size = (ck.get("args") or {}).get("image_size", 192)
     max_len = (ck.get("args") or {}).get("max_seq_len", 96)
     gram = IdsGrammar(tok._id_to_token, tok.eos_id)

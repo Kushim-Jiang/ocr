@@ -33,7 +33,7 @@ from torchvision import transforms
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from model.model import IDSOCRModel, model_kwargs_from_checkpoint
+from model.model import IDSOCRModel, model_kwargs_from_checkpoint, load_generator_state
 from model.tokenizer import IDSTokenizer
 from tools.grammar_decode import IdsGrammar, constrained_beam
 from tools.target_set import same_glyph
@@ -53,7 +53,7 @@ def build_model(ck_path: str, tok: IDSTokenizer, device) -> IDSOCRModel:
         pad_id=tok.pad_id,
         **model_kwargs_from_checkpoint(ck),
     ).to(device)
-    model.load_state_dict(ck["model_state_dict"])
+    load_generator_state(model, ck["model_state_dict"])
     model.eval()
     return model
 

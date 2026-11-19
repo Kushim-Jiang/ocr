@@ -23,7 +23,11 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from model.model import IDSOCRModel, model_kwargs_from_checkpoint  # noqa: E402
+from model.model import (  # noqa: E402
+    IDSOCRModel,
+    load_generator_state,
+    model_kwargs_from_checkpoint,
+)
 from model.tokenizer import IDSTokenizer  # noqa: E402
 from tools.eval_vs import predict, vocab_for  # noqa: E402
 from tools.grammar_decode import IdsGrammar  # noqa: E402
@@ -51,7 +55,7 @@ def main() -> None:
     tok = IDSTokenizer.load_vocab(vocab_for(ckpt))
     model = IDSOCRModel(vocab_size=tok.vocab_size, bos_id=tok.bos_id, eos_id=tok.eos_id,
                         pad_id=tok.pad_id, **model_kwargs_from_checkpoint(ck)).to(device).eval()
-    model.load_state_dict(ck["model_state_dict"])
+    load_generator_state(model, ck["model_state_dict"])
     gram = IdsGrammar(tok._id_to_token, tok.eos_id)
     norm = Normalizer.with_labels(ROOT / "labels_extj.jsonl")
     size = a.get("image_size", 128)

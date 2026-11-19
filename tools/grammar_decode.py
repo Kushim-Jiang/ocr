@@ -25,7 +25,11 @@ Two different things wear brackets, and the tokenizer tells them apart:
 
 from __future__ import annotations
 
+import copy
+
 import torch
+
+from model.ids_geom import ROOT, SlotWalker
 
 try:  # the parser owns the operator set; hard-coding it here caused a bug
     from idsparser.parser import IDC_ARITY as _PARSER_ARITY
@@ -239,6 +243,7 @@ def constrained_beam(
     dialect_mask: bool = False,
     bigram_allow: torch.Tensor | None = None,
     parts: list | None = None,
+    use_bbox: bool | None = None,
 ):
     """Beam search over well-formed IDS only; returns sequences ending in EOS.
 
@@ -266,6 +271,9 @@ def constrained_beam(
     B = images.shape[0] if images is not None else probe.shape[0]
 
     # Ensemble members carry their own weights *and* their own memory, so their rows
+    if use_bbox is None:
+        # A model trained with the layout feature must be decoded with it too.
+        use_bbox = bool(getattr(model, "uses_bbox", False))
     # have to be expanded by the beam exactly like the primary model's do.
     if parts is not None:
         parts = [(m, [mm.repeat_interleave(beam, dim=0) for mm in mlist])
@@ -286,11 +294,27 @@ def constrained_beam(
     alive = torch.zeros(B * beam, dtype=torch.bool, device=device)
     alive[::beam] = True
     best_done: list[list[tuple[float, list[int]]]] = [[] for _ in range(B)]
+    # Per-hypothesis layout state: where the next token belongs (model/ids_geom.py).
+    walkers = [SlotWalker() for _ in range(B * beam)]
+    box_hist: list[list[tuple]] = [[ROOT] for _ in range(B * beam)]
 
     for _ in range(max_len - 1):
         if not alive.any():
             break
         T = seq.shape[1]
+        if use_bbox:
+            # Dead hypotheses keep a shorter history than the live ones (their row is
+            # never used, but the tensor has to be rectangular): pad with their last
+            # known box rather than dropping them.
+            rows = []
+            for hbox in box_hist:
+                row = list(hbox[:T])
+                while len(row) < T:
+                    row.append(row[-1] if row else ROOT)
+                rows.append(row)
+            bbox_t = torch.tensor(rows, dtype=torch.float, device=device)
+        else:
+            bbox_t = None
         cmask = model.decoder._causal_mask(T, device)
         if parts is not None:
             # Different *models* on the same tokenizer: average their per-step
@@ -303,6 +327,8 @@ def constrained_beam(
                 cm = m.decoder._causal_mask(T, device)
                 for mem in mlist:
                     x = m.decoder.token_embed(seq) + m.decoder.pos_embed[:, :T, :]
+                    if bbox_t is not None:
+                        x = x + m.decoder.bbox_mlp(bbox_t)
                     for block in m.decoder.blocks:
                         x = block(x, mem, self_mask=cm)
                     logits = m.decoder.lm_head(m.decoder.norm(x))[:, -1, :]
@@ -312,6 +338,8 @@ def constrained_beam(
             logp = torch.log(probs / n_parts + 1e-9)
         elif len(mems) == 1:
             x = model.decoder.token_embed(seq) + model.decoder.pos_embed[:, :T, :]
+            if bbox_t is not None:
+                x = x + model.decoder.bbox_mlp(bbox_t)
             for block in model.decoder.blocks:
                 x = block(x, mems[0], self_mask=cmask)
             logits = model.decoder.lm_head(model.decoder.norm(x))[:, -1, :]
@@ -320,6 +348,8 @@ def constrained_beam(
             probs = None
             for mem in mems:
                 x = model.decoder.token_embed(seq) + model.decoder.pos_embed[:, :T, :]
+                if bbox_t is not None:
+                    x = x + model.decoder.bbox_mlp(bbox_t)
                 for block in model.decoder.blocks:
                     x = block(x, mem, self_mask=cmask)
                 logits = model.decoder.lm_head(model.decoder.norm(x))[:, -1, :]
@@ -408,6 +438,8 @@ def constrained_beam(
         new_depths = [0] * (B * beam)
         new_alive = torch.zeros(B * beam, dtype=torch.bool, device=device)
         valid = torch.zeros(B * beam, dtype=torch.bool, device=device)
+        new_walkers = [None] * (B * beam)
+        new_box_hist = [h for h in box_hist[: B * beam]] if use_bbox else []
         for h in range(B * beam):
             finite, tid, src = packed[h]
             if not finite:
@@ -418,6 +450,13 @@ def constrained_beam(
             new_states[h] = st[0]
             new_depths[h] = st[1]
             valid[h] = True
+            if use_bbox:
+                # Copy the parent's layout state: several children can share one
+                # parent, and each needs its own walker.
+                w = copy.deepcopy(walkers[src])
+                w.feed(id_to_token.get(int(tid), ""))
+                new_walkers[h] = w
+                new_box_hist[h] = box_hist[src][:T] + [w.current()]
             if tid != eos_id:
                 new_alive[h] = True
         new_score = torch.where(valid, new_score, torch.full_like(new_score, float("-inf")))
@@ -427,6 +466,9 @@ def constrained_beam(
         alive = new_alive
         states = new_states
         depths = new_depths
+        if use_bbox:
+            walkers = new_walkers
+            box_hist = new_box_hist
 
     out: list[list[int]] = []
     out_n: list[list[list[int]]] = []

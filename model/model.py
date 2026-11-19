@@ -60,6 +60,23 @@ def model_kwargs_from_checkpoint(ck: dict) -> dict:
     }
 
 
+def load_generator_state(model, state: dict) -> None:
+    """Load a generator checkpoint, tolerating parameters the checkpoint predates.
+
+    ``decoder.bbox_mlp`` (the layout feature) was added after the models in
+    ``temp/gen`` were trained; loading them strictly would fail on exactly those keys.
+    Anything else missing, or any unexpected key, is still an error, so a genuinely
+    incompatible checkpoint cannot slip through.
+    """
+    missing, unexpected = model.load_state_dict(state, strict=False)
+    late = [k for k in missing if k.startswith("decoder.bbox_mlp.")]
+    other = [k for k in missing if k not in late]
+    if other or unexpected:
+        raise RuntimeError(
+            f"checkpoint mismatch: missing={sorted(other)[:5]} unexpected={sorted(unexpected)[:5]}"
+        )
+
+
 class IDSOCRModel(nn.Module):
     """Image → resolved IDS sequence generation model."""
 
@@ -124,12 +141,17 @@ class IDSOCRModel(nn.Module):
             max_seq_len=max_seq_len,
             dropout=dropout,
         )
+        # Set by the trainer/evaluator from the checkpoint: a model trained with the
+        # layout feature must also be *decoded* with it, or the decoder sees a
+        # distribution it was never trained on.
+        self.uses_bbox = False
 
     def forward(
         self,
         images: torch.Tensor,
         target_tokens: torch.Tensor,
         causal: bool = True,
+        bbox: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Training forward pass.
 
@@ -144,7 +166,7 @@ class IDSOCRModel(nn.Module):
         logits : (B, T, vocab_size)
         """
         memory = self.encoder(images)  # (B, N, D)
-        return self.decoder(target_tokens, memory, causal=causal)  # (B, T, V)
+        return self.decoder(target_tokens, memory, causal=causal, bbox=bbox)  # (B, T, V)
 
     @torch.no_grad()
     def generate(

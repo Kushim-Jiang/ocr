@@ -42,7 +42,11 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from idsparser.parser import IDSComposite, parse_node_with_pos  # noqa: E402
-from model.model import IDSOCRModel, model_kwargs_from_checkpoint  # noqa: E402
+from model.model import (  # noqa: E402
+    IDSOCRModel,
+    load_generator_state,
+    model_kwargs_from_checkpoint,
+)
 from model.tokenizer import IDSTokenizer  # noqa: E402
 from tools.grammar_decode import IdsGrammar, constrained_beam  # noqa: E402
 from tools.target_set import same_glyph  # noqa: E402
@@ -124,7 +128,7 @@ def main() -> None:
     tok = IDSTokenizer.load_vocab(vocab)
     model = IDSOCRModel(vocab_size=tok.vocab_size, bos_id=tok.bos_id, eos_id=tok.eos_id,
                         pad_id=tok.pad_id, **model_kwargs_from_checkpoint(ck)).to(device)
-    model.load_state_dict(ck["model_state_dict"])
+    load_generator_state(model, ck["model_state_dict"])
     model.eval()
     size, max_len = ca.get("image_size", 128), ca.get("max_seq_len", 96)
     gram = IdsGrammar(tok._id_to_token, tok.eos_id)

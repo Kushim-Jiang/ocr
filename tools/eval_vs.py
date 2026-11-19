@@ -50,7 +50,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from model.model import IDSOCRModel, model_kwargs_from_checkpoint
+from model.model import IDSOCRModel, model_kwargs_from_checkpoint, load_generator_state
 from model.tokenizer import IDSTokenizer
 from tools.grammar_decode import IdsGrammar, constrained_beam
 from tools.structure import Normalizer
@@ -82,7 +82,7 @@ def pool_memory(mem: torch.Tensor, k: int) -> torch.Tensor:
 @torch.no_grad()
 def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_pool, len_alpha=0.0,
             scales=None, dialect_filter=False, dialect_mask=False, bigram_allow=None,
-            extras=None):
+            extras=None, use_bbox=False):
     """Decode each image; ``scales`` > one entry averages the views' distributions.
 
     A single scale is the production path.  With several, every view is encoded and
@@ -117,7 +117,7 @@ def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_po
             model, None, tok._id_to_token, tok.bos_id, tok.eos_id, beam=beam, max_len=max_len,
             grammar=gram, return_n=beam, len_alpha=len_alpha,
             memory=mems if len(mems) > 1 else mems[0], dialect_mask=dialect_mask,
-            bigram_allow=bigram_allow,
+            bigram_allow=bigram_allow, use_bbox=use_bbox,
             parts=([(model, mems)]
                    + list(zip([m2 for m2, _ in (extras or [])], extra_mems)))
             if extras else None,
@@ -171,7 +171,9 @@ def main() -> None:
         vocab_size=tok.vocab_size, bos_id=tok.bos_id, eos_id=tok.eos_id, pad_id=tok.pad_id,
         **model_kwargs_from_checkpoint(ck),
     ).to(device).eval()
-    model.load_state_dict(ck["model_state_dict"])
+    load_generator_state(model, ck["model_state_dict"])
+    # A checkpoint trained with the layout feature must decode with it.
+    model.uses_bbox = bool((ck.get("args") or {}).get("bbox", False))
 
     size = a.get("image_size", 128)
     max_len = a.get("max_seq_len", 96)
@@ -210,7 +212,8 @@ def main() -> None:
     preds = predict(model, tok, gram, images, size, max_len, args.beam, args.batch, device,
                     mem_pool, len_alpha=args.len_alpha, scales=args.tta_scales,
                     dialect_filter=args.dialect_filter, dialect_mask=args.dialect_mask,
-                    bigram_allow=bigram_allow, extras=extras)
+                    bigram_allow=bigram_allow, extras=extras,
+                    use_bbox=bool(a.get("bbox", False)))
 
     hits_char = hits_ids = hits_exact = hits_any_char = hits_any_ids = 0
     dump = []
