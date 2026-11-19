@@ -147,52 +147,54 @@ entirely from that single repair.
 \section{Related Work}
 \label{sec:related}
 
-\paragraph{Decomposition-based recognition.}
-Radical analysis networks decompose a character into radicals and predict a tree
-\cite{zhang2018ran}; DenseRAN densifies the decomposition and improves handwritten
-recognition \cite{wang2018denseran}; STAR combines stroke- and radical-level encodings for
-zero-shot recognition \cite{zeng2022star}; RSST organizes strokes under a radical structure
-and matches the resulting tree to a lexicon \cite{yu2022rsst}; CDF decodes an \ids{} to
-detect and correct handwritten errors \cite{hu2023cdf}. These systems establish that
-structure is useful, but their output is a character label or a tree that is rendered back
-and classified. The inventory remains closed, and the reported number is character
-accuracy.
+\paragraph{Decomposition-aware classifier OCR.}
+Surveys of Chinese character recognition document the field's long shift from
+whole-character classification toward representations that expose radicals, strokes, and
+components, driven by large inventories and visually similar characters
+\cite{kim2024review,zhang2021survey}. A decomposition-aware line predicts a radical tree or
+a stroke sequence: RAN predicts a radical tree \cite{zhang2018ran}; DenseRAN densifies the
+decomposition for handwritten recognition \cite{wang2018denseran}; STAR combines stroke- and
+radical-level encodings \cite{zeng2022star}; RSST organizes strokes under a radical
+structure \cite{yu2022rsst}; and CDF decodes an \ids{} to detect and correct handwritten
+errors \cite{hu2023cdf}. These systems use structure as an intermediate representation, but
+their output is a character label or a tree that is rendered back and classified. The
+inventory remains closed, and the reported number is character accuracy.
 
 \paragraph{\ids{}-aligned zero-shot recognition.}
-CCR-CLIP aligns printed glyph images with \ids{} strings and uses the aligned embedding to
-recognize characters, including zero-shot ones \cite{yu2023ccrclip}. STG-CLIP-RVM adds
-tree-position and radical geometry, followed by a radical verification module, and reports
-83.06\% top-1 on ICDAR2013 with 2,755 seen classes \cite{shih2026stg}. These are the
-closest competitors conceptually: both exploit the compositional structure of characters.
-The difference is structural rather than incremental. They use \ids{} as a bridge to a
-character from a closed inventory; we emit the \ids{} and score the description. Their
-metric, applied to ordinary images, does not distinguish a system that reads arrangement
-from one that recognizes the whole shape and recites a stored decomposition.
+CCR-CLIP aligns printed glyph images with \ids{} strings and recognizes characters through
+the aligned embedding \cite{yu2023ccrclip}. STG-CLIP-RVM adds tree-position and radical
+geometry, followed by a radical verification module, and reports 83.06\% top-1 on ICDAR2013
+with 2,755 seen classes \cite{shih2026stg}. These are the closest classifier-side
+competitors: they use \ids{} as a bridge to a character from an inventory. We emit the
+\ids{} and score the description. Their metric, applied to ordinary images, does not
+distinguish a system that reads arrangement from one that recognizes the whole shape and
+recites a stored decomposition from a character lookup table of encoded forms.
 
-\paragraph{\ids{} resources and equivalence.}
-The Unicode Standard defines the \idc{}s but does not define equivalence between two
-\ids{} strings; this is why a description-level metric needs an explicit
-normal form. GlyphWiki provides collaboratively edited outlines and is the
-source of the component shapes used here \cite{kamichi2012glyphwiki}. Open \ids{}
-databases\footnote{\url{https://github.com/yi-bai/ids}} supply
-multiple decompositions per character. The three levels we
-use are parallel hand-curated annotations, not three outputs of one rewrite system: a
-rule-based conversion from the stroke-level level to the component-level level reaches at
-most 94.2\% in that database. This matters for evaluation: a system can be right about the
-glyph and wrong about the reference's dialect.
+\paragraph{Direct \ids{} output.}
+The direct line is short. Lin et al.\ train Transformer models to generate description
+sequences token by token from glyph images and compare stroke- and component-level spatial
+encodings \cite{lin2025description}. DTRNet predicts legal \ids{} in a radical branch used to detect
+faked characters, while its primary output is a text line \cite{li2026dtrnet}. IDSpect
+trains an expert \ids{} recognizer as a reward model for Chinese text rendering
+\cite{xie2026idspec}. These systems establish that image-to-\ids{} is feasible, but their
+tasks and metrics differ: one studies description-sequence generation, one uses \ids{} as
+an auxiliary signal, and one uses an \ids{} reader inside a reward. They do not supply a
+common benchmark for comparing description systems. Outside the formal literature, we
+found two implementations that expose image-to-\ids{} as the main function: GlyphStudio
+0.1.0, a third-party package that writes one-level decompositions, and han2ids v0.5, a
+public character-level model. We use both implementations as external systems in our
+comparison.
 
-\paragraph{Synthetic glyph data and constrained decoding.}
+\paragraph{Synthetic data and constrained decoding.}
 Synthetic text has long supplied the volume that scene-text recognizers need
 \cite{jaderberg2014synthetic,gupta2016synthetic}. For CJK glyphs, the analogous move is to
 render characters in many typefaces and to compose parts into arrangements that no font
 contains. Constrained decoding with a known output grammar has been studied for
 sequence-to-sequence models \cite{post2018constrained}; here the grammar is small enough
-to encode exactly and cheap enough to apply inside the beam. IF-Font uses \ids{} in the
-opposite direction, to control glyph generation \cite{chen2024iffont}, which confirms that
-the representation is precise enough to drive a renderer.
+to encode exactly and cheap enough to apply inside the beam.
 
-By contrast, we do not classify a character and then look up its decomposition. We
-evaluate the decomposition, including on glyphs for which no lookup answer exists.
+By contrast, we evaluate the description itself on unseen characters, and we report
+reachability, arrangement, and exposure alongside accuracy.
 
 \section{Task, Data, and Rendering}
 \label{sec:data}
@@ -239,7 +241,7 @@ shows what happens when it is not.
 
 Table~\ref{tab:corpora} lists the four sources. The code-chart corpus is the backbone:
 267,571 rendered glyphs covering 102,019 characters, with labels derived from the
-stroke-level \ids{} database. The typeface corpus re-renders 87,558 of those characters in
+stroke-level \ids{} database\footnote{\url{https://github.com/yi-bai/ids}}. The typeface corpus re-renders 87,558 of those characters in
 47 typefaces (940,000 images) with the same framing; the label of a character is a pure
 function of the character, so labels are reused rather than re-derived from the typeface.
 The flat-composition corpus places two or three real components from the typeface corpus
@@ -269,7 +271,8 @@ Extension~J holdout & 4,405 & 4,298 & unseen characters \\
 \end{table}
 
 \paragraph{Rendering.}
-Each label is drawn directly: a leaf is a GlyphWiki outline, an operator is a layout
+Each label is drawn directly: a leaf is a GlyphWiki outline
+\cite{kamichi2012glyphwiki}, an operator is a layout
 constraint. For left--right and above--below, the split follows the natural bounding boxes
 of the two children; for three-part operators it is near-equal thirds. For surround
 operators, the wall proportions are fitted on 78,922 annotated glyphs. The rendered glyph
