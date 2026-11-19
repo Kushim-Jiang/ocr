@@ -250,9 +250,20 @@ equivalence table used for every external comparison (`tools/eval_vs.py`, beam 4
 | system | `vs_char` | `vs_ids` | zero-shot |
 | ------ | --: | --: | --- |
 | **this repo, `vitnest2_best`** | **0.9344** | **0.8883** | yes |
-| GlyphStudio 0.1.0, IDS branch | 0.9646 | 0.7432 | no (trained on the holdout characters) |
+| GlyphStudio 0.1.0, IDS branch | 0.9646 | 0.7432 | unknown (third party; no training list in the package) |
 | GlyphStudio 0.1.0, unicode head | 0.9982 | 0.9734 | no (closed 101,997-way classifier) |
 | han2ids v0.5 | 0.7753 | 0.6218 | yes |
+
+Two things about that table are easy to get wrong. GlyphStudio's IDS branch is an
+**independent system, not a repackaging of these weights**: PPLCNetV4
+(`temp/gs/glyphstudio/vendor/backbone_torch.py`, a port of PaddleOCR's `rec_lcnetv4`)
+plus a 4-layer `nn.TransformerDecoder` and its own 3,459-token vocabulary (3,176 part
+characters, 136 stroke programs, 16 operators, 131 parameterised operators). That
+vocabulary is why its `vs_ids` tops out near 0.7551: it writes one level (lv1) and
+cannot express lv2 or lv0, so 0.7432 is a design ceiling rather than a weak model.
+Whether its training covered these 4,298 characters cannot be read out of the
+package, which is why the column says `unknown` and not `no` — the `vs_char` gap
+(0.9344 vs 0.9646) therefore has no established cause.
 
 The step that produced the jump was a vocabulary bug, not a model change: the
 tokenizer decomposed every `#(...)` stroke-chain primitive into bracket tokens and
