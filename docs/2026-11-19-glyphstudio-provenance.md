@@ -1,6 +1,6 @@
 # GlyphStudio 0.1.0 来源审计：产品、模型与分发账号
 
-日期：2026-11-19
+日期：2026-11-19（**当天下午据架构证据更正过一次，见 §3.5**）
 范围：两个交付包（`GlyphStudio-source-with-models-0.1.0.zip`、
 `GlyphStudio-Windows-x64-standard-0.1.0.zip`）的包内元数据，以及网盘分享页的公开账号信息。
 结论全部可复核，命令见 §7。
@@ -12,15 +12,20 @@
 1. **产品层是 bmcc718 做的。** 代码、Web UI、PyInstaller 打包、README 与两份 docs 都出自同一人；
    包里没有任何署名，身份靠分发账号与头像闭环（§4）。公开昵称「边\*垂城」四字，
    拼音首字母 b-m-c-c 正好是 `bmcc718` 的前四个字母。
-2. **IDS 模型不是他训练的。** README 原文写「IDS：**用户提供的** `lv1_accuracy_v8` 双模型」，
-   随包的提供方文档指向 `/hy-tmp/ids_ocr` 与 `select_accuracy_v8.py`——这是本仓库这条线的训练机路径。
-   即：模型由「用户」（甲方）提供，产品方只做打包与推理。
+2. **IDS 支是独立第三方实现，与本仓库不同源。** README 写「IDS：**用户提供的** `lv1_accuracy_v8`
+   双模型」，但架构指纹是 PPLCNetV4Medium + 4 层 `nn.TransformerDecoder` + `output_bias` +
+   **3,459** 词表；本仓库任何 checkpoint 都是 Swin/ViT 编码器 + 自写 decoder（`cross_attn`/`mlp`）
+   + `lm_head`，词表 380，且仓库里没有任何 PPLCNet 训练记录（§3）。
+   `lv1_accuracy_v8` 是**打包方给的导出标签**，不是我们任何一次训练。
 3. **Unicode 头是第三方模型。** `PP-OCRv6_medium_gaiji_fonts_v2`，101,997 类 CTC，
-   README 同样标注「用户提供」，但它的数据来源仍匿名。
-4. **时间线对得上。** vendor 代码 2026-09-15，产品代码 09-19/20，包在 09-20 构建；
-   本仓库 10-19 之后才切换到 ViT 新架构。GlyphStudio 装的是 9 月那批 lv1 模型，不是 11 月的 `vitnest2_best`。
-5. **对评测口径的影响：** 所谓「外部交付」是**产品**的外部，不是模型的第三方。
-   IDS 支与本仓库同源，引用时应当写成「本项目的 `lv1_accuracy_v8` 模型，经 GlyphStudio 0.1.0 打包」。
+   3×48×320，README 同样标注「用户提供」，数据来源仍匿名。
+4. **时间线：** vendor 代码 2026-09-15，产品代码 09-19/20，包在 09-20 构建；本仓库 10-19 之后
+   才切到 ViT 新架构。两者是并行发展的两条线，不是同一条线的两个阶段。
+5. **对评测口径的影响：** GlyphStudio 是**真第三方**，0.9646 / 0.9734 / 0.9982 都是外部系统
+   在本尺子上的成绩，不是自家权重的另一种打包。它是否在训练中见过 Ext J holdout
+   **包内无法核实**，所以零样本列只能写「未知」，不能写「❌」。它只写一层（lv1）分解、
+   词表 3,176 个部件汉字，`vs_ids` 上限 0.7551——0.7432 是这个**输出语言的设计上限**，
+   不是模型弱。
 
 ---
 
@@ -46,10 +51,10 @@ data/ids_lv1.txt                 2,161,633   增强 IDS 字典，102,033 行
 docs/IDS-结构匹配算法.md             4,864   结构匹配约定（结合律、多路径展开、上限）
 docs/验证记录.md                    2,685   2026-09-20 的功能与设备验证
 glyphstudio/                     13 个模块  server / inference / jobs / storage / matching ...
-glyphstudio/vendor/              7 个文件   backbone_torch、ids_model、beam_batch、canonical_output ...
-GlyphStudio.spec                    935    PyInstaller 配置
+glyphstudio/vendor/              7 个文件  backbone_torch、ids_model、beam_batch、canonical_output ...
+GlyphStudio.spec                    935   PyInstaller 配置
 launch.py                         2,107
-tools/package_release.py          5,030    打包、manifest、许可证收集
+tools/package_release.py          5,030   打包、manifest、许可证收集
 web/                              app.js / index.html / style.css
 models/                           ids 双模型 + unicode onnx + manifest
 licenses/                         依赖许可证、IDS-MIT、ids-model/ 提供方说明
@@ -67,9 +72,18 @@ Windows 构建 `09-20 09:26`。包内没有 `.git`、没有 `.pyc`、没有任�
 | `models/ids/model.pt` | `8eff12b078a4e8748d0d7d158b22e9df477d9f9a103ca38c35fd3de9ee30b460` | 导出哈希与 `inference_config.json` 的 `export_sha256` 一致 |
 | `models/ids/ensemble_1.pt` | `21de62d85772220e8c31ee82fe5d1fa867864e75ac4c94ebdcf35242d59891ac` | 同上 |
 | `models/unicode/model.onnx` | `78367b92ea954129eac2153aa6f0ace6a32b087b45456d322658135c057f0aca` | PP-OCRv6_medium_gaiji_fonts_v2，3×48×320，101,997 类 |
-| `data/ids_lv1.txt` | `1f1db7d24767d7622da109ce17f9a3acdb0b61d2b86a314e971f2f2d00a8dbf3` | 与 `temp/gs/data/ids_lv1.txt` 相同 |
+| `data/ids_lv1.txt` | `1f1db7d24767d7622da109ce17f9a3acdb0b61d2b86a314e971f2f2d00a8dbf3` | 2,161,633 B |
 
-`model.pt` 的 `args` 直接写着训练来源：
+`inference_config.json` 的 provenance 记着这两个权重的来源：
+
+```
+model.pt     ← /hy-tmp/ids_ocr/runs/lv1_diverse_v4/best.pt   @10000
+               source_sha256 1d45882849a851827bcc8b3c988daf61a977557c9d259f1d1e3012fc2f82e6bf
+ensemble_1   ← /hy-tmp/ids_ocr/runs/lv1_synthetic_v7/best.pt @6000
+               source_sha256 3c40abd4a69c272ee81672ee1e8204fec891d5f5347af5850ef85524c65e040b
+```
+
+`model.pt` 的 `args` 是**它自己那套训练脚本**的字段：
 
 ```
 data        = /hy-tmp/ids_ocr/data/prepared_fonts_v4
@@ -77,25 +91,60 @@ run         = lv1_diverse_v4
 steps       = 12000（导出 @10000）
 dim/layers  = 256 / 4
 initialize_from = /hy-tmp/ids_ocr/runs/lv1_compact_v2/best.pt
-ensemble_1  = lv1_synthetic_v7 @6000
+backbone_lr = 5e-06   decoder_lr = 1e-4   long_boost = 2.0   extended_boost = 4.0
+patience    = 5   min_delta = 1e-3   freeze_steps = 0   scale_jitter = 0.12
 ```
 
 `inference_config.json`：`beam_size: 5`、`merge_equivalent_paths: true`、
 `default_output: "one highest-ranked IDS"`、`probability_note` 声明分数未校准。
 
-**关于 `lv1_accuracy_v8`：** `models/manifest.json` 把它写成 `ids_model`，但两个 checkpoint 的
-`args.run` 是 `lv1_diverse_v4` / `lv1_synthetic_v7`。提供方文档里的 `select_accuracy_v8.py`
-说明它是**导出/选择标签**（从 v8 这批实验里挑出的一对），不是单次训练 run 名。
-写引用时不要把它当成一次训练。
+### 3.1 架构指纹：与本仓库逐项不符
 
-`licenses/ids-model/README.zh-CN.md` 是提供方原文：
+| | 包里的 `model.pt` | 本仓库 |
+| --- | --- | --- |
+| 编码器 | `backbone.conv1.stem1.conv.*` → PPLCNetV4Medium；`vendor/backbone_torch.py` 首行即「Derived from PaddlePaddle/PaddleOCR rec_lcnetv4.py (Apache-2.0)」 | `encoder.stages.*`（自训 Swin，9 月）或 `encoder.vit.*`（ImageNet-21k ViT-S/16，11 月） |
+| 解码器 | PyTorch 内置 `nn.TransformerDecoder`：`self_attn` / `multihead_attn` / `linear1` / `linear2` / `norm1..3`，4 层，dim 256 | 自写 `DecoderBlock`：`self_attn` / `cross_attn` / `mlp`，3 层，dim 256 |
+| 输出层 | `output_bias`（独立 bias） | `decoder.lm_head`（与 `token_embed` 绑定） |
+| 词表 | **3,459** = 3,176 部件汉字 + 136 笔画程序 + 16 算子 + 131 带参算子 | 9 月 64 / 65 / 1145；11 月 380 |
+| 张量数 | 201 | 306（9 月）/ 214（11 月） |
+| checkpoint 结构 | `{model, vocab, args, step, best}` | `{epoch, model_state_dict, optimizer_state_dict, val_loss, config}`（9 月）；`{model_state_dict, vocab_size, args, …}`（11 月） |
+| 训练器字段 | `data` / `run` / `dim` / `layers` / `backbone_lr` / `decoder_lr` | `data_root` / `run_name` / `embed_dim` / `dec_depth` / `enc_stages` / `init_from` |
+
+四项独立指标（编码器族、输出层名、词表、训练器 schema）同时不同，不可能是同一份权重的
+两种打包。`vendor/ids_model.py` 也不是 `tools/train_gen.py` 的网络：它用
+`marginal_from_scores` 的边际损失、`tree_position` 的树位置编码和按 token arity 的
+slot 文法掩码，这几样本仓库都没有。
+
+### 3.2 连数据都不是同一份
+
+包里的 `data/ids_lv1.txt` 是 **2,161,633 B**（102,033 行，增补过），SHA256
+`1f1db7d2…`；本仓库 `ids/ids_lv1.txt` 是 **2,160,695 B**，SHA256 `6ba9279c…`。
+两者相差 938 字节，不是同一个文件。
+
+### 3.3 关于 `lv1_accuracy_v8`
+
+`models/manifest.json` 把它写成 `ids_model`，但两个 checkpoint 的 `args.run` 是
+`lv1_diverse_v4` / `lv1_synthetic_v7`。提供方文档里的 `select_accuracy_v8.py` 说明它是
+**导出/选择标签**（从 v8 这批实验里挑出的一对），不是单次训练 run 名。
+本仓库没有任何叫 `lv1_*` 的 run，`git log -S` 也搜不到这些脚本——它们属于对方那台机器。
+
+### 3.4 `licenses/ids-model/README.zh-CN.md` 原文
 
 > 原始项目数据和训练检查点保留在 `/hy-tmp/ids_ocr`。本轮入口依次是 `run_tree_experiment.py`、
 > `synthetic_dataset.py`、`run_synthetic_experiment.py`、`run_soup_experiment.py`、
 > `select_accuracy_v8.py`；这些是已完成的单次实验脚本，不应无意重复启动。
 
-这几个脚本不在本仓库的 git 历史里（`git log -S` 全部为空），说明 9 月那批 lv1 实验发生在
-服务端目录，不在本仓库；本仓库是 10-19 之后重新起步的 ViT 路线。
+这些脚本名在本仓库都不存在。`/hy-tmp` 是恒源云 GPU 实例的标准数据盘路径，`ids_ocr`、
+`lv1_*`、`prepared_fonts_*` 是这一行里最自然的命名——它们只能说明「对方也在一台云实例上
+训练 IDS OCR」，不能说明是我们的机器。
+
+### 3.5 早先为什么会判成「同源」
+
+初版把「README 说模型是用户提供的」+「路径里有 `ids_ocr`、run 名有 `lv1_`」读成了
+「用户 = 我们」，于是写成「本项目的权重被对方打包」。这个推断在 §3.1 的四项指纹面前不成立，
+且与 `HISTORY.md` §5.16.1（2026-11-13 就记下 PPLCNetV4 + 4 层 TransformerDecoder、
+词表 3,459）自相矛盾。**「用户提供」在这里最合理的读法是：打包方向其客户/上游取得模型，
+而那个上游不是本仓库。** 谁的模型，包内没有可判定的信息（见 §8）。
 
 ---
 
@@ -106,7 +155,7 @@ ensemble_1  = lv1_synthetic_v7 @6000
 用百度网盘的公开 `shorturlinfo` 接口查询五个分享链接（surl 见 §7，提取码不记录）：
 
 | 分享 | uk | shareid |
-| --- | --: | --: |
+| --- | --: | --- |
 | GlyphStudio source | **4193955900** | 60680889344 |
 | GlyphStudio Windows standard | **4193955900** | 67717300248 |
 | GlyphStudio Windows cuda | **4193955900** | 63973845412 |
@@ -145,7 +194,9 @@ FreeMdict 上 `bmcc718` 的头像（90×90 JPEG，sha256
 | --- | --- | --- |
 | GlyphStudio 由 `bmcc718` 的账号分发 | 五个链接同一 uk + 同一头像 + 控制组 | **强** |
 | `bmcc718` 是产品作者（代码/UI/打包） | 分发账号 + 产品刻意匿名 + 领域一致；无署名 | 中强 |
-| IDS 双模型与 lv1 数据来自本仓库这条线 | `/hy-tmp/ids_ocr`、`select_accuracy_v8.py`、`export_sha256`、checkpoint args | **强** |
+| IDS 支与本仓库**同源** | — | **否**：编码器族、输出层名、词表、训练器 schema、数据文件五项均不同（§3.1、§3.2） |
+| IDS 支是 PPLCNetV4 + 4 层 TransformerDecoder | `backbone_torch.py` 首行注释 + 201 个张量的键名与形状 | **强** |
+| IDS 支的训练清单是否覆盖 Ext J holdout | 包内无训练清单、无数据索引 | **未定** |
 | Unicode 头（gaiji_fonts_v2）的提供者 | 只有「用户提供」四个字 | 未定 |
 | `bmcc718` 的真实身份 | 全网无其他痕迹（GitHub 0、昵称搜索 0） | 未定 |
 
@@ -153,13 +204,18 @@ FreeMdict 上 `bmcc718` 的头像（90×90 JPEG，sha256
 
 ## 6. 对评测口径的影响
 
-- `HISTORY.md` §5.15 说「外部交付里装的是本项目的两个模型」，现在可以写得更准确：
-  **这是本项目的 `lv1_accuracy_v8` 模型，由 `bmcc718` 打包成 GlyphStudio 0.1.0 交付回来。**
-- 因此「我们 vs GlyphStudio IDS 支」不是两个独立系统之比，而是**同一批权重的两种打包**。
-  跨系统表里应加一列「同源」并注明，而不是只写「外部」。
+- **跨系统表里 GlyphStudio 是真第三方**：不加「同源」列，0.9646 / 0.9734 / 0.9982 都是它的
+  成绩。引用时写「GlyphStudio 0.1.0，IDS 支 / unicode 头」即可。
+- **零样本一栏只能写「未知」。** 初版写的「❌（训练见过 holdout）」没有任何包内证据；能核实的
+  只有我们自己的零样本性（`is_extj` 过滤 + 文件名交集 0）和它的**闭集性**（101,997 类词表
+  覆盖全部 Ext J 字，所以 unicode 头的 0.9982 不可能是零样本）。
+- **`vs_ids` 的 0.7432 要解释成设计上限。** 它写一层分解、只有 3,176 个部件字，
+  表达能力在 0.7551 封顶——所以这一栏我们领先 14.5 点说明的是「能写 lv0/lv2」的价值，
+  而不是「模型识别得更准」。论文里必须这么写，否则是把语言差异记成能力差异。
+- **`vs_char` 的 3.0 点差距（0.9344 vs 0.9646）目前没有已证实的解释。** 唯一量过的是
+  「见过这 4,405 行」在我们模型上的价格：+3.56（`vitexp_best`，0.9700），与 3.0 同量级；
+  但它是不是同一个原因，取决于一个无法核实的假设。
 - Unicode 头的 0.9982 与曝光问题（§5.18、§6.9）不受影响：那是另一颗模型、另一套数据。
-- 产品 README 自己声明「模型训练数据授权范围沿用模型提供者的授权」，所以模型权利仍在提供方，
-  产品代码则没有附带自己的许可证文件（包里只有依赖许可证与 IDS 的 MIT）——再分发前需要作者确认。
 
 ---
 
@@ -176,14 +232,22 @@ with zipfile.ZipFile(p) as z:
     print(hashlib.sha256(z.read('GlyphStudio-source-0.1.0/models/ids/model.pt')).hexdigest())
 PY
 
-# 2) 分享者账号（公开接口，不需要提取码）
+# 2) 架构指纹：键名、张量数、词表长度
+python - <<'PY'
+import torch
+ck = torch.load('temp/gs/models/ids/model.pt', map_location='cpu', weights_only=False)
+print(sorted(ck['args'])[:8], len(ck['model']), len(ck['vocab']))
+print([k for k in ck['model'] if 'attn' in k][:4])   # self_attn / multihead_attn
+PY
+
+# 3) 分享者账号（公开接口，不需要提取码）
 curl -s 'https://pan.baidu.com/api/shorturlinfo?shorturl=1T21-WqOSUfyZdJe0Fo14FQ'
 # -> {"shareid":60680889344,"uk":4193955900,...}
 
-# 3) 账号公开资料（昵称与头像）
+# 4) 账号公开资料（昵称与头像）
 curl -s 'https://pan.baidu.com/pcloud/user/getinfo?query_uk=4193955900'
 
-# 4) 头像比对
+# 5) 头像比对
 python - <<'PY'
 import cv2
 a = cv2.imread('bmcc718.jpg'); b = cv2.imread('baidu_4193955900.jpg')
@@ -205,6 +269,7 @@ PY
 ## 8. 未决
 
 1. `PP-OCRv6_medium_gaiji_fonts_v2` 与 `gaiji_fonts_v2` 数据是谁提供的——这是最后一个没有出处的环节；
-2. `bmcc718` 的实名与联系方式（公开渠道没有）；
-3. 产品代码的许可证（包内未见）——若要再分发或商用，需要作者确认；
-4. 9 月的 lv1 实验脚本（`select_accuracy_v8.py` 等）不在本仓库，若要完整复现 9 月那批权重，需要那份服务端代码或至少导出记录。
+2. **IDS 双模型是谁训练的**：包内只留下 `/hy-tmp/ids_ocr` 这台机器和一组 run 名，没有训练数据清单、
+   没有作者字段。若要引用它，只能写「第三方提供、来源未披露」，不能挂到任何一方的名下；
+3. `bmcc718` 的实名与联系方式（公开渠道没有）；
+4. 产品代码的许可证（包内未见）——若要再分发或商用，需要作者确认。
