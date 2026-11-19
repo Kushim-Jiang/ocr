@@ -3390,3 +3390,26 @@ holdout 也没有再崩。但全量结果**仍然更差**：
 这条与 5.45（等价类目标失败）、5.39（重排器失败）、§5.42（合奏失败）拼在一起，
 构成一个完整结论：**在这个模型上，「从候选里挑对」这条路已经穷尽，剩下的 3.0 点全部是
 「认字知识」，不是「选择策略」。**
+
+## 5.47 2026-11-19：GlyphStudio 0.1.0 的来源审计——产品是 bmcc718 做的，IDS 模型不是
+
+完整报告：[`docs/2026-11-19-glyphstudio-provenance.md`](docs/2026-11-19-glyphstudio-provenance.md)
+
+1. **产品层**：源码包与 Windows 包都没有署名（exe 版本资源全空，无邮箱、无构建路径）。
+   分享 GlyphStudio 三个包 + DaxiWorkbench 的百度账号 `uk=4193955900`，与 bmcc718 在
+   FreeMdict 发布《商周青铜器铭文暨图像集成》的账号相同；该账号头像与他论坛头像
+   ORB 匹配 186 点（dHash 11/64），控制组另一用户的 uk 不同。公开昵称 `边*垂城`
+   四字首字母 b-m-c-c 对应 `bmcc718`。
+2. **模型层**：产品 README 原文「IDS：用户提供的 `lv1_accuracy_v8` 双模型」；随包的
+   `licenses/ids-model/README` 指向 `/hy-tmp/ids_ocr` 与 `select_accuracy_v8.py`；
+   checkpoint 的 `args.run` 是 `lv1_diverse_v4` / `lv1_synthetic_v7`。所以 IDS 支是
+   本项目的权重被对方打包，`lv1_accuracy_v8` 是导出标签，不是训练 run。
+3. **Unicode 层**：`PP-OCRv6_medium_gaiji_fonts_v2`（101,997 类）同样标注「用户提供」，
+   来源仍未定。
+4. **时间**：vendor 09-15、产品代码 09-19/20、包 09-20 构建；本仓库 10-19 之后才走 ViT，
+   对方装的是 9 月那批 lv1 模型。
+5. **口径**：跨系统表里「外部」应注明「同源」——本项目 `lv1_accuracy_v8` 的另一种打包；
+   Unicode 头的 0.9982 与曝光结论不变。
+6. 三个模型与 `ids_lv1.txt` 的 sha256 与 `temp/gs`、`models/manifest.json` 一致：
+   `8eff12b0…`、`21de62d8…`、`78367b92…`、`1f1db7d2…`。产品代码没有自己的许可证文件，
+   再分发前需要作者确认。
