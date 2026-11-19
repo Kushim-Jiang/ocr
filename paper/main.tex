@@ -1,0 +1,674 @@
+% ICDAR 2027 submission -- Springer LNCS format.
+%
+% Rules this file is built around (see paper/checklist.md for sources):
+%   * 17 pages maximum, ALL INCLUSIVE (figures and references count).
+%   * double blind: no author names, no acknowledgements, third-person self-citation,
+%     no identifying repository URL until camera-ready.
+%   * abstracts deadline 2027-02-26, full paper 2027-03-05, both 23:59 AoE, no extension.
+%
+% Build:  latexmk -pdf main.tex      (or  powershell -File build.ps1)
+%
+% The file is ASCII-only so that pdflatex works out of the box. Do NOT paste CJK or IDC
+% characters into it: the installed fonts draw the IDC operators (U+2FF0..) as dashed
+% placeholder boxes, and CJK needs the xelatex path. IDS examples are rendered as
+% figures by paper/figures/make_figures.py instead; in running text we use words
+% ("left-right", "above-below") and Unicode code points.
+
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{float}
+
+\setlength{\emergencystretch}{2em}
+\clubpenalty=10000
+\widowpenalty=10000
+
+\newcommand{\vschar}{\texttt{vs\_char}}
+\newcommand{\vsids}{\texttt{vs\_ids}}
+\newcommand{\ids}{\textsc{ids}}
+\newcommand{\idc}{\textsc{idc}}
+
+\begin{document}
+
+\title{Describe, Do Not Classify:\\Open-Vocabulary Glyph Recognition as Ideographic Description Generation}
+\titlerunning{Describe, Do Not Classify}
+
+\author{Anonymous submission}
+\authorrunning{Anonymous submission}
+\institute{Paper ID \texttt{***} -- double-blind review}
+
+\maketitle
+
+\begin{abstract}
+Character recognition is usually posed as classification over a fixed inventory of
+characters. That assumption excludes exactly the glyphs that motivate the task: rare
+characters, regional variants, newly submitted characters, and forms transcribed into
+modern clerical shapes (liding) in historical texts. We instead read a glyph as an ideographic description sequence (\ids{}): a
+string over a closed alphabet of operators and terminal elements that can describe a glyph
+that is not in any character inventory. The model is a 25-million-parameter ViT-S/16 encoder--decoder with
+grammar-constrained beam search, trained on code-chart glyphs, typeface renders, and
+compositions that are deliberately not characters. On the 4,298-character
+Unicode~17 Extension~J holdout, with no Extension~J character in training, it describes
+93.44\% of glyphs correctly and 88.83\% of reference labels up to a deterministic normal
+form. The label number is 14.5 points above a third-party description system whose
+one-level output language caps it at 0.7551; that system's character accuracy is 3.0
+points above ours, and we do not know why. The more portable result is diagnostic:
+23.7\% of the reference labels were unreachable by our original vocabulary, and repairing
+the alphabet moved character accuracy from 71.4\% to 92.4\% with no change to the network.
+A five-check protocol---reachability, two accuracy columns, an arrangement swap, an
+open-vocabulary probe, and an exposure audit---shows that a single accuracy number does not,
+by itself, separate reading a shape from naming a character.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+\looseness=-1
+Optical character recognition is usually a classifier over a fixed character inventory. It
+works for everyday text but fails where the need is greatest: a photograph, handwriting, or
+a dictionary entry for a rare character. If the character is outside the inventory, the
+recognizer returns the nearest character it knows, or nothing; the user cannot look it up,
+and the digitized text silently replaces it with a different character that happens to be
+common in the training data.
+
+Four settings motivate this paper.
+
+\looseness=-1
+\emph{The reader looking up a character.} A reader meets an unfamiliar character and cannot
+type it because the reading is unknown. The remaining routes are to describe its structure,
+write it, or photograph it. The last two produce an image, and the character may not be in
+the application's inventory; a classifier-backed dictionary can then only return a similar
+familiar character or fail. What the reader needs is a structural key that indexes both
+common and rare entries in the same dictionary lookup, without first knowing the reading.
+
+\looseness=-1
+\emph{The researcher digitizing a text.} Compiled corpora and research papers on oracle-bone
+inscriptions, bronze inscriptions, bamboo slips, and manuscripts frequently use clericalized
+transcriptions (liding)\footnote{\url{https://en.wikipedia.org/wiki/Liding}}: ancient graphs
+are rendered in modern conventional forms, and many resulting forms, together with regional
+variants, cannot be typed. Replacing each with the nearest coded character collapses
+distinctions that grammatology exists to preserve and makes a digital edition unable to
+distinguish transcription from interpretation. A knowledge base needs a stable, searchable
+identity for each form, one that can be rendered, linked, and annotated without losing the
+original structure.
+
+\looseness=-1
+\emph{The encoding side.} Encoding work has two needs that are often conflated. First, when a
+collection is digitized, the pipeline must find glyphs that have no entry; conventional OCR
+forces each into a known class or drops it by confidence, so the very items the collection
+exists to record disappear. Second, when a character is submitted for encoding, reviewers
+must compare it with existing characters, decide whether it is already encoded, and judge
+whether it should be unified with one; the Ideographic Research Group
+(\textsc{irg})\footnote{\url{https://www.unicode.org/irg/}} of ISO/IEC JTC~1/SC~2 does this
+for CJK ideographs, and the resulting repertoire is standardized as ISO/IEC
+10646.\footnote{\url{https://www.iso.org/standard/76835.html}} Both tasks need structural
+attributes extracted from the glyph image, not only a class label.
+
+\looseness=-1
+\emph{OCR vendors.} A vendor that tracks the standard must add classes, labels, retraining,
+and revalidation for every revision. The cost recurs, and the new classes are the rare,
+data-poor tail where long-tailed recognition is already weakest \cite{liu2019longtail}. A
+production system cannot keep growing a closed classifier with the repertoire.
+
+\looseness=-1
+These demands converge on one requirement. None needs a better 100,000-way classifier; each
+needs a compositional output: a finite vocabulary of parts and spatial relations, a
+normalisable string, and a representation that stays valid whenever a new character is
+added to the standard.
+
+\looseness=-1
+The recognition task changes accordingly. The model must read structure, not retrieve a name,
+and the evaluation must tell structure from a bag of parts. Prior work predicts radicals or
+component trees but still evaluates the final character against a closed inventory
+\cite{zhang2018ran,wang2018denseran,zeng2022star,yu2022rsst,yu2023ccrclip,shih2026stg}. We
+evaluate the description itself, and add structure-changing tests that separate structural
+reading from part recognition and from memorized character labels.
+
+\looseness=-2
+We make three contributions. First, a recognizer: a 25.1-million-parameter ViT-S/16
+encoder--decoder over a closed 380-token alphabet, trained without any of the 4,298
+evaluation characters, and decoded with a pushdown grammar; it reaches 0.9344 character
+accuracy and 0.8883 label accuracy on the 4,405-row evaluation set. Second, an evaluation
+set and its protocol: a benchmark of 4,405 rows and 4,298 characters, with an exposure
+audit, two accuracy columns, an arrangement swap, and an open-vocabulary probe; skipping any
+one check makes a number uninterpretable. Third, a training recipe and practical findings: a
+655,271-row-per-epoch mixture of code charts, 47 typefaces, and structure-changing
+compositions, together with the finding that 23.7\% of the reference labels were unreachable
+until the output alphabet was repaired, with no change to the network. The gain came
+entirely from that single repair.
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Decomposition-based recognition.}
+Radical analysis networks decompose a character into radicals and predict a tree
+\cite{zhang2018ran}; DenseRAN densifies the decomposition and improves handwritten
+recognition \cite{wang2018denseran}; STAR combines stroke- and radical-level encodings for
+zero-shot recognition \cite{zeng2022star}; RSST organizes strokes under a radical structure
+and matches the resulting tree to a lexicon \cite{yu2022rsst}; CDF decodes an \ids{} to
+detect and correct handwritten errors \cite{hu2023cdf}. These systems establish that
+structure is useful, but their output is a character label or a tree that is rendered back
+and classified. The inventory remains closed, and the reported number is character
+accuracy.
+
+\paragraph{\ids{}-aligned zero-shot recognition.}
+CCR-CLIP aligns printed glyph images with \ids{} strings and uses the aligned embedding to
+recognize characters, including zero-shot ones \cite{yu2023ccrclip}. STG-CLIP-RVM adds
+tree-position and radical geometry, followed by a radical verification module, and reports
+83.06\% top-1 on ICDAR2013 with 2,755 seen classes \cite{shih2026stg}. These are the
+closest competitors conceptually: both exploit the compositional structure of characters.
+The difference is structural rather than incremental. They use \ids{} as a bridge to a
+character from a closed inventory; we emit the \ids{} and score the description. Their
+metric, applied to ordinary images, does not distinguish a system that reads arrangement
+from one that recognizes the whole shape and recites a stored decomposition.
+
+\paragraph{\ids{} resources and equivalence.}
+The Unicode Standard defines the \idc{}s but does not define equivalence between two
+\ids{} strings; this is why a description-level metric needs an explicit
+normal form. GlyphWiki provides collaboratively edited outlines and is the
+source of the component shapes used here \cite{kamichi2012glyphwiki}. Open \ids{}
+databases\footnote{\url{https://github.com/yi-bai/ids}} supply
+multiple decompositions per character. The three levels we
+use are parallel hand-curated annotations, not three outputs of one rewrite system: a
+rule-based conversion from the stroke-level level to the component-level level reaches at
+most 94.2\% in that database. This matters for evaluation: a system can be right about the
+glyph and wrong about the reference's dialect.
+
+\paragraph{Synthetic glyph data and constrained decoding.}
+Synthetic text has long supplied the volume that scene-text recognizers need
+\cite{jaderberg2014synthetic,gupta2016synthetic}. For CJK glyphs, the analogous move is to
+render characters in many typefaces and to compose parts into arrangements that no font
+contains. Constrained decoding with a known output grammar has been studied for
+sequence-to-sequence models \cite{post2018constrained}; here the grammar is small enough
+to encode exactly and cheap enough to apply inside the beam. IF-Font uses \ids{} in the
+opposite direction, to control glyph generation \cite{chen2024iffont}, which confirms that
+the representation is precise enough to drive a renderer.
+
+By contrast, we do not classify a character and then look up its decomposition. We
+evaluate the decomposition, including on glyphs for which no lookup answer exists.
+
+\section{Task, Data, and Rendering}
+\label{sec:data}
+
+\subsection{Output language}
+An \ids{} is a prefix
+expression\footnote{\url{https://www.unicode.org/versions/Unicode17.0.0/}}. With $c$ a
+terminal and $o$ one of the sixteen \idc{}s, the grammar is
+\begin{equation}
+S \;::=\; c \;\mid\; o(S) \;\mid\; o(S,S) \;\mid\; o(S,S,S).
+\label{eq:grammar}
+\end{equation}
+The operators name relative positions: left--right, above--below, the two- and three-part
+variants, and the surround relations. The terminal alphabet has 122 component characters
+and 185 stroke-program primitives of the form \texttt{\#(X)}; 53 bracket parameters
+modify stroke programs, and four special tokens delimit the sequence. The model's output
+alphabet therefore has 380 tokens. It is closed on purpose: an open alphabet cannot be
+constrained during search, and an unconstrained open alphabet cannot be decoded.
+
+The terminal set is mixed by design. Common components are written as characters; rare
+or non-character parts are written as stroke programs. The same string can describe a
+coded character, a variant, or a composition with no code point. We do not force the
+model to resolve every character to strokes, because that would make the target longer
+and would replace a component-recognition decision with a stroke-recognition decision.
+Nor do we force every leaf to be a character, because a glyph may contain a part that is
+not one. The reference labels use the same mixed alphabet.
+
+\emph{Equivalence.} Two strings are equivalent when they describe the same glyph. We
+decide this with a deterministic normal form: expand every character through all dictionary
+paths and per-character annotations, resolve to primitives where the database allows it,
+re-associate siblings that share an axis, and compare the resulting trees. The procedure
+is total: when it cannot decide, it returns \emph{undetermined} and the pair counts as a
+miss. On the holdout, 109 of the 4,405 gold character/label pairs are undetermined even
+for the gold pair, which is why the \vsids{} ceiling in Table~\ref{tab:main} is 0.9753,
+not 1.0.
+
+\emph{Reachability.} A label is reachable if some token sequence over the alphabet
+decodes to a string equivalent to it. Reachability is a property of the alphabet, not of
+the model, and it must be measured before any accuracy number. Section~\ref{sec:reachability}
+shows what happens when it is not.
+
+\subsection{Corpora}
+\label{sec:corpora}
+
+Table~\ref{tab:corpora} lists the four sources. The code-chart corpus is the backbone:
+267,571 rendered glyphs covering 102,019 characters, with labels derived from the
+stroke-level \ids{} database. The typeface corpus re-renders 87,558 of those characters in
+47 typefaces (940,000 images) with the same framing; the label of a character is a pure
+function of the character, so labels are reused rather than re-derived from the typeface.
+The flat-composition corpus places two or three real components from the typeface corpus
+into a new arrangement; the nested corpus builds a tree whose root is an operator and
+whose children are either real characters or further operators, up to depth three. Neither
+composition is a character, by construction.
+
+\begin{table}[t]
+\centering
+\caption{Data sources. Rows are images; characters are distinct glyph identities. The
+holdout is the only source whose characters do not occur in any training row, including
+as components of a synthetic composition.}
+\label{tab:corpora}
+\small
+\begin{tabular}{lrrl}
+\toprule
+Source & Rows & Characters & Role \\
+\midrule
+Code charts & 267,571 & 102,019 & real glyphs, reference labels \\
+Typeface renders & 940,000 & 87,558 & style and shape diversity \\
+Flat compositions & 150,000 & -- & arrangements that are not characters \\
+Nested compositions & 200,000 & -- & multi-level arrangements \\
+\midrule
+Extension~J holdout & 4,405 & 4,298 & unseen characters \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Rendering.}
+Each label is drawn directly: a leaf is a GlyphWiki outline, an operator is a layout
+constraint. For left--right and above--below, the split follows the natural bounding boxes
+of the two children; for three-part operators it is near-equal thirds. For surround
+operators, the wall proportions are fitted on 78,922 annotated glyphs. The rendered glyph
+is centred in a square frame at 0.708 coverage, the value measured on the code-chart
+renderings, so typeface and composition images share the geometry of the real data. This
+is not cosmetic: an earlier renderer that filled 98\% of the frame produced a different
+ink distribution and transferred poorly.
+
+\paragraph{Counterfactual compositions.}
+\emph{Counterfactual} here means a controlled intervention on the input: we change the
+structural relation among parts while holding the parts and the rendering fixed. A
+counterfactual composition is a glyph built from real components in an arrangement that is
+not a character. Its label cannot be looked up in a character inventory; it has to be read
+from the arrangement. A corpus in which every image belongs to a character admits a
+shortcut: recognize the character, then recite its stored decomposition. The shortcut fits the training set and
+fails on unseen characters, which is exactly the holdout. A composition of two real parts
+appears in no dictionary, so the only route to a correct answer is to segment at the seam
+and name each part. The flat corpus uses the measured operator frequencies (left--right
+55\%, above--below 25\%, two- and three-part 10\%, surround 10\%), split ratios sampled
+from $[0.34,0.66]$, and a three-pixel seam. The nested corpus samples a tree to depth three,
+renders it recursively, and rejects labels longer than 40 characters. Its labels average
+22.1 characters, close to the 23.1-character holdout labels.
+
+\paragraph{No held-out character in training.}
+The Extension~J block (U+323B0--U+3347F) is removed from every training file. After
+filtering, the training and holdout file-name intersection is zero. We also checked the
+two indirect routes: no Extension~J character occurs in the typeface labels, and none
+occurs as a leaf of a synthetic composition. Every terminal element in the 4,405 holdout
+labels (33,637 leaf tokens) already occurs in training, so the task is unseen
+\emph{arrangements}, not unseen atoms. This is a deliberate property of the benchmark: it
+measures composition, not the ability to hallucinate a new part.
+
+\subsection{Training mixture}
+The final run uses 655,271 rows per epoch: 255,271 code-chart rows (the training split
+after removing Extension~J and holding out a validation split), 200,000 typeface rows, and
+200,000 nested compositions. The flat compositions are used in earlier stages and as the
+negative class for the open-vocabulary probe. Canonical-label rewriting normalises
+120,123 of the 255,271 code-chart labels to a left-associated binary normal form; this
+reduces spurious dialect variation without changing the glyph.
+
+\section{Model}
+\label{sec:model}
+
+\paragraph{Architecture.}
+The encoder is a ViT-S/16 pretrained on ImageNet-21k \cite{dosovitskiy2021vit}, with
+$224\times224$ grayscale input, patch size 16, width 384, depth 12, and six heads. It
+produces a $14\times14=196$-token memory. A linear adapter maps 384 to 256 dimensions; a
+three-layer transformer decoder \cite{vaswani2017attention} with eight heads and width 256
+attends to the memory and generates the label. Input and output embeddings are tied. The
+model has 25.1 million parameters. The absolute two-dimensional position information in
+the ViT is essential for arrangement: a convolutional patchifier without position
+embeddings treats the memory as a multiset, and a model trained that way repeats the
+original description after the two halves of a glyph are exchanged
+(Section~\ref{sec:arrangement}).
+
+\paragraph{Grammar-constrained decoding.}
+Decoding is a beam search over the grammar of Equation~\ref{eq:grammar}. A pushdown
+automaton tracks the number of open slots; a token is legal only if the prefix can still
+close, and a sequence is accepted only when every slot is closed. The constraint costs
+nothing in training and removes the invalid strings that a free decoder emits. We use beam
+width four, no length normalisation, and no post-hoc filtering. The search runs on a single
+8\,GB GPU.
+
+\paragraph{Training.}
+The model is trained in stages, first on code charts and then on mixtures that add
+typefaces and compositions. The final stage runs three epochs over the 655,271-row
+mixture with batch size 80 (40 micro-batches with two accumulation steps), AdamW, a
+cosine learning-rate schedule with peak $4\times10^{-5}$, bf16 autocast, and standard
+cross-entropy on the canonicalised labels. The final checkpoint is initialised from the
+previous stage rather than from scratch. Training and evaluation are serialised on the
+same 8\,GB card; no data-parallel run is involved.
+
+\paragraph{What the model does not see.}
+It does not see a code-point embedding, a character classifier, a candidate list, or a
+retrieval index. The only interface to the writing system is the 380-token alphabet and
+the grammar. This is what makes the model applicable to a glyph with no code point, and it
+is also why the alphabet's coverage is the first thing to audit.
+
+\section{A Protocol for Open-Vocabulary Shape Description}
+\label{sec:protocol}
+
+A single accuracy number conflates four different things: reading the shape, reading the
+parts, having seen the character during training, and having an output language that can
+express the answer. The protocol separates them.
+
+\paragraph{(1) Reachability.}
+What fraction of the reference labels can the alphabet produce at all? Report it before
+any accuracy number. If a label is unreachable, every system is wrong on it, and the
+accuracy is bounded by the reachable fraction regardless of model quality. Reachability is
+computed by attempting to encode each gold label with the tokenizer and decoding the
+result; a label is reachable only if the round trip is equivalent to the original under
+the normal form.
+
+\paragraph{(2) Two accuracy columns.}
+\vschar{} asks whether the prediction describes the gold \emph{character}; \vsids{} asks
+whether it describes the gold \emph{label}. The first is the right comparison against a
+classifier, the second against another description system. $\vsids \le \vschar$ by
+construction whenever the gold label describes the gold character, and the gap is the
+dialect cost: two correct descriptions of the same glyph can differ in how far they
+resolve components. Exact string equality is not a metric here; on Extension~J, a
+character-level writer and a stroke-level writer can both be right while sharing no
+characters.
+
+\paragraph{(3) Arrangement readout.}
+Take a glyph whose root is a two-part operator, exchange the two halves about the canvas
+midline without touching the pixels, and decode both images. A reader that sees only which
+parts are present returns the original description twice; a reader that sees arrangement
+changes its answer. We report \emph{keeps}, the fraction of swapped images that still
+receive the original description. A swapped composition can coincide with another
+character's structure, so \emph{keeps} is a conservative diagnostic, not a proof of
+blindness; the paired original accuracy (\emph{orig}) controls for the swap being harder.
+
+\paragraph{(4) Open-vocabulary probe.}
+Use glyphs that are not characters: real parts in arrangements that no dictionary
+contains. A classifier must name something in its inventory; a description system can
+write what is there. We score a prediction by the same normal form, not by string
+equality, and we report both accuracy and mean output length, because a system that emits
+a short known character is doing a different task from one that writes a long structure.
+
+\paragraph{(5) Exposure.}
+For every system, state whether the evaluation characters could have been in its training
+data, and on what evidence. For our pipeline we report the filter, the file-name
+intersection, and the component audit. For a closed-inventory classifier, membership in
+the inventory is evidence that the classes were available. For a third-party system whose
+training list is not public, we write \emph{unknown} rather than inferring exposure from a
+score. The distinction between \emph{unseen} and \emph{unknown} is part of the result.
+
+\paragraph{Model selection.}
+Our checkpoints are selected on the same Extension~J rows that we report. No Extension~J
+character enters training, but the selection step sees the holdout, so the absolute number
+is an upper bound on a protocol with a disjoint validation set. We use the number
+comparatively, on the same rows and with the same normal form for every system, and we
+flag the selection bias here rather than in a footnote.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Main comparison}
+Table~\ref{tab:main} reports the full 4,405-row, 4,298-character Extension~J holdout. Every
+system is scored on the same images, with the same normal form and the same gold labels.
+
+\begin{table}[H]
+\centering
+\setlength{\tabcolsep}{7pt}
+\caption{Extension~J holdout (4,405 rows, 4,298 characters). \vschar: the prediction
+describes the gold character. \vsids: it describes the gold label. The External
+description system writes one-level decompositions only, so its \vsids{} is capped at
+0.7551 by its output language; the gap in that column measures expressive reach, not
+recognition quality. The closed-inventory head is not a description system and its
+characters are all in its inventory, so it is not an unseen-character result.}
+\label{tab:main}
+\small
+\begin{tabular}{lrrl}
+\toprule
+System & \vschar & \vsids & Exposure \\
+\midrule
+This paper & \textbf{0.9344} & \textbf{0.8883} & none (verified) \\
+External description system & 0.9646 & 0.7432 & unknown \\
+\quad same package, closed-inventory head & 0.9982 & 0.9734 & in inventory \\
+Prior open-vocabulary system & 0.7753 & 0.6218 & none (verified) \\
+\midrule
+Ceiling (gold description vs.\ gold label) & 1.0000 & 0.9753 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three readings, kept separate. First, \vsids{} is 14.5 points above the external
+description system.\footnote{Third-party package \textsf{GlyphStudio} 0.1.0; we audited
+its architecture and vocabulary from the distributed files. Its training list is not
+included.} That system writes one level from a 3,176-component alphabet, and its ceiling
+on this column is 0.7551; its measured 0.7432 is therefore close to its design limit. Our advantage measures the ability to write the reference's stroke-level language,
+not a better recognition rate. Second, \vschar{} is 3.0 points \emph{below} that system,
+and we do not know why. Its training list is not public, so the gap cannot be attributed
+to exposure without evidence. The only exposure price we can measure is our own: when we
+fine-tune on the 4,405 holdout rows, \vschar{} rises from 0.9344 to 0.9700 and \vsids{}
+from 0.8883 to 0.9798. That is a diagnostic of fitting, not a generalization result, and
+the +3.56-point character gain is the same order as the 3.0-point gap. Same order is not
+the same cause. Third, against the prior open-vocabulary description
+system\footnote{\url{https://github.com/mkpoli/han2ids}} we lead on
+both columns (+15.9 and +26.7 points); that system uses character leaves only and cannot
+write a stroke program, which is a different trade-off, not a failure of its model.
+
+The closed-inventory head reaches 0.9982 on characters. Its 101,997-way vocabulary
+contains all 4,298 holdout characters, so this is an in-inventory result; a 100k-class
+classifier cannot be 99.8\% correct on classes it never saw. We include it because hiding a
+column where we lose would be dishonest, and because it marks the ceiling that a
+classification formulation can reach when the inventory is known.
+
+\subsection{Vocabulary reachability dominated the first results}
+\label{sec:reachability}
+
+Our first models plateaued near 0.71 \vschar{}. The cause was not the network. The
+tokenizer decomposed complex stroke programs into bracket tokens and the decoder never
+reassembled them, so 23.7\% of the holdout labels (1,044 of 4,405) could not be produced by
+any token sequence. The same defect made 23.1\% of the training labels unreachable. The 47
+primitives needed by the holdout all occurred among the 145 primitives used by training
+labels, so the fix introduced no test information: adding those 145 primitives as single
+tokens took the alphabet from 235 to 380 while keeping every old token id.
+
+Table~\ref{tab:vocab} gives the result. The round trip goes from 77\% to 100\%; \vschar{}
+moves from 0.7144 to 0.9244 and \vsids{} from 0.6767 to 0.8754 with no change to the
+network, and exact string match also rises (0.3242 to 0.4018), which rules out a metric
+that simply became more permissive. The remaining structural data adds 1.0 point of
+\vschar{} and 1.3 points of \vsids{}. The lesson is general: a model cannot be blamed for a
+language it cannot write, and a reachability audit is cheaper than a new architecture.
+
+\begin{table}[H]
+\centering
+\setlength{\tabcolsep}{7pt}
+\caption{The vocabulary repair. The first row is the same architecture and data recipe
+with the 235-token alphabet; the second adds 145 stroke primitives as single tokens. The
+last two rows add more structural data after the repair. All rows are the full 4,405-row
+holdout.}
+\label{tab:vocab}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Checkpoint & Alphabet & \vschar & \vsids & Exact \\
+\midrule
+Before repair & 235 & 0.7144 & 0.6767 & 0.3242 \\
+After repair & 380 & 0.9244 & 0.8754 & 0.4018 \\
+\quad + four epochs & 380 & 0.9319 & 0.8797 & 0.4011 \\
+\quad + nested compositions & 380 & \textbf{0.9344} & \textbf{0.8883} & 0.4098 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The repaired vocabulary also made an earlier decoding constraint unnecessary. Before the
+repair, forbidding a bracket directly after most operators gained 0.77 points; after the
+repair, the model writes the stroke program directly and the constraint changes nothing
+(0.9210/0.8590 with or without it on a 1,000-row slice). A symptom-level fix disappeared
+when the cause was removed, which is the strongest evidence that the diagnosis was right.
+
+\subsection{Does it read arrangement?}
+\label{sec:arrangement}
+
+Table~\ref{tab:arrangement} isolates arrangement. The convolutional baseline keeps the
+original answer on 77.5\% of swapped images: exchanging the halves does not enter its
+output, because its patch embedding has no absolute position and its decoder's cross
+attention is a set function. The ViT has absolute position as part of its architecture;
+its \emph{keeps} is zero and its \emph{swap} accuracy is 0.3333. The external systems also
+have zero \emph{keeps}, which is consistent with both using position-aware encoders. The
+improvement in \emph{orig} (0.7750 to 0.8833) is not bought by ignoring arrangement; it is
+the same model family with a different encoder.
+
+\begin{table}[H]
+\centering
+\setlength{\tabcolsep}{7pt}
+\caption{Arrangement readout on 120 swapped pairs. \emph{orig} is accuracy on the original
+images; \emph{swap} is accuracy after exchanging the two halves; \emph{keeps} is the
+fraction of swapped images that still receive the original description. A low
+\emph{keeps} with a non-zero \emph{swap} means the reader follows the change rather than
+repeating itself.}
+\label{tab:arrangement}
+\small
+\begin{tabular}{lrrr}
+\toprule
+System & orig & swap & keeps \\
+\midrule
+This paper (ViT-S/16) & \textbf{0.8833} & 0.3333 & \textbf{0.0000} \\
+This paper, convolutional encoder & 0.7750 & 0.0000 & 0.7750 \\
+External description system & 0.8000 & 0.2450 & 0.0000 \\
+Prior open-vocabulary system & 0.6900 & 0.2150 & 0.0000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The caveat is real: a swapped composition can coincide with another character's
+structure, and 0.3333 \emph{swap} accuracy partly reflects the model guessing a character
+that happens to match. \emph{Keeps} is the robust column because it asks whether the
+original description survived an edit that should have destroyed it. On this diagnostic,
+the two external systems and our final model agree; the convolutional baseline does not.
+
+\subsection{Glyphs that are not characters}
+\label{sec:openvocab}
+
+On 100 non-character compositions, our model scores 0.8000 and the external description
+system 0.3800 under the same normal form. The mean output length is 18.9 tokens for ours
+and 6.6 for the external system. The length is the mechanism: a short answer names a known
+character, while a long answer writes the arrangement. A classifier cannot do the latter
+by construction; a description system can, but only if its alphabet contains the parts and
+its decoder is willing to use them. This is the clearest single-column argument for the
+task framing, and it is also the experiment that a character-accuracy benchmark does not,
+by itself, expose.
+
+\subsection{Cost}
+\label{sec:cost}
+
+On an NVIDIA RTX~4060~Ti (8\,GB), a single 224-pixel image takes 19.4\,ms at beam 1 and
+29.2\,ms at beam 4, including preprocessing, the encoder, and the full grammar search. At
+batch 8 the throughput is 7.9 and 10.9\,ms per image, and the encoder alone is 1.3\,ms per
+image. The external two-model beam-5 system takes 46.5\,ms per image at batch 1, and the
+prior open-vocabulary system 26.3\,ms. The 196-token memory is what keeps the decoder
+cheap: cross-attention over 196 tokens is a small fraction of the cost of a dense
+pixel-token memory, and the grammar mask is a table lookup per step. A single 8\,GB card is
+enough to train and evaluate the model; the reported runs are serialised, not distributed.
+
+\subsection{What did not work}
+Negative results are part of the protocol, because they bound the claim. Doubling the
+input to 384 pixels and 576 tokens lowered \vschar{} from 0.9344 to 0.9253. Replacing
+ViT-S with an 89.4-million-parameter ViT-B lowered it to 0.9200/0.8550 on a 1,000-row
+slice, at 2.6 times the cost per epoch. A two- or three-model ensemble of same-family
+checkpoints scored 0.9300/0.8633, below the best single model. A learned re-ranker over
+the beam scored 0.6563/0.5855, far below the generator's own rank-1. An equivalence-class
+margin loss, with or without a cross-entropy anchor, was either unstable (0.0850) or worse
+(0.9249/0.8806). Adding 14 more typefaces changed \vschar{} by 0.0000 and \vsids{} by
++0.0002. These are not interesting failures individually; together they say that the
+remaining gap is not resolution, capacity, reranking, or style coverage, and that the
+vocabulary and the structure of the training data were the levers that mattered.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{The alphabet is part of the result.}
+The 23.7\% unreachable-label finding is the most transferable result in the paper. It is
+easy to report a model accuracy without checking whether the label space is writable, and
+the error is invisible: the loss looks fine, the samples look plausible, and every
+unreachable row is counted as a recognition failure. We now treat reachability as a
+first-class measurement, alongside accuracy and exposure. The same audit applies to any
+structured output: a parser, a graph generator, or a sequence tagger with a constrained
+label set can be bounded by its alphabet before its model is judged.
+
+\paragraph{Expression versus recognition.}
+The external system's \vsids{} is 0.7432, close to its 0.7551 ceiling, while its \vschar{}
+is 0.9646. In its own language it is nearly saturated. Our 0.8883 is not evidence that we
+recognize characters better; it is evidence that we can write a language the reference
+uses. On character accuracy we are 3.0 points behind, and the exposure diagnostic says
+that seeing the evaluation rows is worth about 3.56 points to our model. That is a
+plausible magnitude, not an explanation: the external training list is unknown, and a
+reviewer should not accept a causal claim that the data do not support. The honest summary
+is that the two systems trade expressive reach against recognition accuracy, and that the
+trade-off is invisible in a single number.
+
+\paragraph{What the protocol cannot see.}
+The normal form decides equivalence by dictionary expansion and axis re-association, not
+by semantics. Two structurally different descriptions of the same abstract character can
+be judged different, and two descriptions that normalize to the same tree can differ in
+relative proportions that the tree does not encode. The arrangement probe uses 120 pairs
+and a canvas-midline swap; it tests one kind of spatial sensitivity, not all of it. The
+open-vocabulary probe scores 100 synthetic glyphs; it is a probe, not a benchmark. The
+style coverage is printed glyphs only: no handwriting, seals, rubbings, or photographs of
+stone. A page-level system also needs detection and line grouping, which we do not
+evaluate. And the alphabet itself is a boundary: 36 of 156,842 database entries (0.023\%)
+still need bracket parameters outside the 380 tokens, all rare rotation or eccentricity
+parameters. Extending the alphabet is possible, but it is a data-maintenance operation,
+not a free scaling step.
+
+\paragraph{Deployment implications.}
+For encoding review, the useful output is not a character guess but a structured
+description that can be compared, normalized, and checked against the encoded inventory.
+A reviewer can accept, edit, or reject an \ids{} faster than writing one from scratch, and
+an unreachable or malformed description is a visible flag rather than a silent error. For
+dictionary lookup, the \ids{} is an index key that works for encoded and unencoded glyphs
+alike; the database still needs a curated \ids{} entry for each candidate. For page-level
+capture, a detector can propose glyphs, the reader can describe each, and a normal-form
+lookup can separate encoded from unencoded; the unencoded ones are collected with their
+descriptions instead of being discarded as low-confidence OCR. For incremental OCR, a new
+code point adds a row to that database, not a class to a classifier, provided the new
+glyph's parts are inside the alphabet. For historical texts, the \ids{} plus markup
+preserves the structure of a form that exists only as a clericalized transcription (liding)
+instead of substituting a similar coded character, which is the difference between a lossy
+transcription and a representation.
+
+These are workflow arguments, not measured deployment results. The experiments support
+the core claim---that a glyph without a code point can be described---and the protocol
+supports comparing such a system with a classifier. They do not establish that a
+particular archive, dictionary, or review pipeline is ready to adopt the output without
+human curation.
+
+\paragraph{Limitations.}
+The evaluation is one holdout block of 4,298 characters, all from a single Unicode
+version, and the checkpoint was selected on that block. The training data are printed
+glyphs; the typeface corpus adds style but not handwriting or historical writing media.
+The model is trained on one machine and one data recipe; the negative results bound the
+levers we tried, not every possible lever. The normal form is deterministic but not
+complete. The 122-component and 185-primitive alphabet covers the reference database, but
+a different database may use a different terminal set and require rebuilding the
+vocabulary.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We recast glyph recognition as ideographic description generation: the output is a string
+over a closed alphabet, and the set of describable glyphs is open. A 25.1-million-parameter
+reader trained without any Extension~J character describes 93.44\% of the holdout
+characters and 88.83\% of the reference labels, and it does so by reading arrangement
+rather than reciting a stored decomposition. The largest single gain came not from the
+network but from repairing an alphabet that could not write 23.7\% of the labels. The
+five-check protocol---reachability, two accuracy columns, arrangement, open vocabulary,
+and exposure---is the part we expect to outlive the particular model: it makes the
+difference between reading a glyph and naming a character measurable, and it keeps a
+description system from being scored as if it were a closed classifier.
+
+\subsubsection*{Reproducibility.}
+The code, the rendered corpora, the checkpoints, and the evaluation tools will be released
+with the camera-ready version. The submission version contains no repository link, in
+keeping with the double-blind review.
+
+\bibliographystyle{splncs04}
+\bibliography{references}
+
+\end{document}

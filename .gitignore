@@ -42,3 +42,15 @@ training_log.jsonl
 *.log
 sync_*.tar.gz
 data_fonts384b/
+
+# LaTeX (paper/)
+*.aux
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.toc
+*.out
+paper/lncs/
+paper/main.pdf

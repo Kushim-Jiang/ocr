@@ -386,6 +386,7 @@ ocr/
 │   └── train.py          #   training loop
 ├── idsparser/            # IDS parsing library
 ├── docs/                 # reports and measurements
+├── paper/                # ICDAR 2027 submission: LNCS skeleton, rules and plan
 ├── temp/
 │   ├── dump/             #   GlyphWiki outline data
 │   ├── kage-engine-dev/  #   kage-engine, Python port
