@@ -35,11 +35,21 @@ class DecoderBlock(nn.Module):
         x: torch.Tensor,
         memory: torch.Tensor,
         self_mask: torch.Tensor | None = None,
+        mem_bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         # Self-attention with causal mask
         x = x + self.self_attn(self.norm1(x), self.norm1(x), self.norm1(x), attn_mask=self_mask)[0]
-        # Cross-attention to encoder outputs
-        x = x + self.cross_attn(self.norm2(x), memory, memory)[0]
+        # Cross-attention to encoder outputs.  ``mem_bias`` is an additive per-query
+        # bias over memory tokens (B, T, N) -- used to tell the decoder which region of
+        # the frame the token it is writing belongs to, without perturbing the token
+        # embeddings (the additive-embedding form of the same idea measured negative).
+        if mem_bias is None:
+            x = x + self.cross_attn(self.norm2(x), memory, memory, need_weights=False)[0]
+        else:
+            h = self.cross_attn.num_heads
+            bias = mem_bias.repeat_interleave(h, dim=0)
+            x = x + self.cross_attn(self.norm2(x), memory, memory, attn_mask=bias,
+                                    need_weights=False)[0]
         return x + self.mlp(self.norm3(x))
 
 
@@ -77,6 +87,10 @@ class TransformerDecoder(nn.Module):
         self.bbox_mlp = nn.Sequential(nn.Linear(4, embed_dim), nn.GELU(), nn.Linear(embed_dim, embed_dim))
         nn.init.zeros_(self.bbox_mlp[-1].weight)
         nn.init.zeros_(self.bbox_mlp[-1].bias)
+        # "embed" adds the box to the token embedding; "bias" instead penalises memory
+        # tokens outside the box inside cross-attention (the stronger form).
+        self.bbox_mode = "embed"
+        self.bias_strength = 4.0
         self.dropout = nn.Dropout(dropout)
 
         self.blocks = nn.ModuleList([DecoderBlock(embed_dim, num_heads, dropout=dropout) for _ in range(depth)])
@@ -134,17 +148,45 @@ class TransformerDecoder(nn.Module):
         # Token + position embeddings
         x = self.token_embed(tokens)  # (B, T, D)
         x = x + self.pos_embed[:, :T, :]
+        mem_bias = None
         if bbox is not None:
-            x = x + self.bbox_mlp(bbox[:, :T, :])
+            if self.bbox_mode == "bias":
+                mem_bias = self.region_bias(bbox[:, :T, :], memory.shape[1])
+            else:
+                x = x + self.bbox_mlp(bbox[:, :T, :])
         x = self.dropout(x)
 
         mask = self._causal_mask(T, device) if causal else None
 
         for block in self.blocks:
-            x = block(x, memory, self_mask=mask)
+            x = block(x, memory, self_mask=mask, mem_bias=mem_bias)
 
         x = self.norm(x)
         return self.lm_head(x)  # (B, T, V)
+
+    def region_bias(self, bbox: torch.Tensor, n_tokens: int) -> torch.Tensor:
+        """Additive penalty per memory token for being outside the token's box.
+
+        The memory is a square grid of ``n_tokens`` patches; a patch whose centre falls
+        inside the box costs nothing and one outside costs ``-strength * distance`` (in
+        frame units, so the penalty grows the further out it is).  This is the strong
+        form of the layout hint: instead of adding coordinates to the token embedding,
+        it tells cross-attention where *not* to look.
+        """
+        side = int(round(n_tokens ** 0.5))
+        if side * side != n_tokens:
+            return None
+        grid = torch.arange(side, dtype=bbox.dtype, device=bbox.device)
+        cx = ((grid + 0.5) / side).view(1, 1, side, 1).expand(bbox.shape[0], bbox.shape[1], side, side)
+        cy = ((grid + 0.5) / side).view(1, 1, 1, side).expand_as(cx)
+        x0 = bbox[:, :, 0:1].unsqueeze(-1)
+        y0 = bbox[:, :, 1:2].unsqueeze(-1)
+        w = bbox[:, :, 2:3].unsqueeze(-1)
+        h = bbox[:, :, 3:4].unsqueeze(-1)
+        dx = (x0 - cx).clamp(min=0) + (cx - (x0 + w)).clamp(min=0)
+        dy = (y0 - cy).clamp(min=0) + (cy - (y0 + h)).clamp(min=0)
+        out = -(dx + dy) * self.bias_strength
+        return out.reshape(bbox.shape[0], bbox.shape[1], n_tokens)
 
     @torch.no_grad()
     def generate(

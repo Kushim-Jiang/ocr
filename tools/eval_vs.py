@@ -172,8 +172,10 @@ def main() -> None:
         **model_kwargs_from_checkpoint(ck),
     ).to(device).eval()
     load_generator_state(model, ck["model_state_dict"])
-    # A checkpoint trained with the layout feature must decode with it.
+    # A checkpoint trained with the layout feature must decode with it, in the mode
+    # it was trained in (additive embedding or cross-attention bias).
     model.uses_bbox = bool((ck.get("args") or {}).get("bbox", False))
+    model.decoder.bbox_mode = (ck.get("args") or {}).get("bbox_mode", "embed")
 
     size = a.get("image_size", 128)
     max_len = a.get("max_seq_len", 96)

@@ -227,6 +227,21 @@ class IdsGrammar:
 
 
 @torch.no_grad()
+def _dec_input(dec, seq: torch.Tensor, T: int, bbox_t):
+    """Token + position (+ layout) input for the beam's manual decoder forward."""
+    x = dec.token_embed(seq) + dec.pos_embed[:, :T, :]
+    if bbox_t is not None and getattr(dec, "bbox_mode", "embed") == "embed":
+        x = x + dec.bbox_mlp(bbox_t)
+    return x
+
+
+def _dec_mem_bias(dec, bbox_t, n_tokens: int):
+    """Additive cross-attention bias for the region-bias layout mode, or None."""
+    if bbox_t is None or getattr(dec, "bbox_mode", "embed") != "bias":
+        return None
+    return dec.region_bias(bbox_t, n_tokens)
+
+
 def constrained_beam(
     model,
     images: torch.Tensor,
@@ -326,32 +341,29 @@ def constrained_beam(
             for m, mlist in parts:
                 cm = m.decoder._causal_mask(T, device)
                 for mem in mlist:
-                    x = m.decoder.token_embed(seq) + m.decoder.pos_embed[:, :T, :]
-                    if bbox_t is not None:
-                        x = x + m.decoder.bbox_mlp(bbox_t)
+                    x = _dec_input(m.decoder, seq, T, bbox_t)
+                    mb = _dec_mem_bias(m.decoder, bbox_t, mem.shape[1])
                     for block in m.decoder.blocks:
-                        x = block(x, mem, self_mask=cm)
+                        x = block(x, mem, self_mask=cm, mem_bias=mb)
                     logits = m.decoder.lm_head(m.decoder.norm(x))[:, -1, :]
                     p = torch.softmax(logits.float(), dim=-1)
                     probs = p if probs is None else probs + p
                     n_parts += 1
             logp = torch.log(probs / n_parts + 1e-9)
         elif len(mems) == 1:
-            x = model.decoder.token_embed(seq) + model.decoder.pos_embed[:, :T, :]
-            if bbox_t is not None:
-                x = x + model.decoder.bbox_mlp(bbox_t)
+            x = _dec_input(model.decoder, seq, T, bbox_t)
+            mb = _dec_mem_bias(model.decoder, bbox_t, mems[0].shape[1])
             for block in model.decoder.blocks:
-                x = block(x, mems[0], self_mask=cmask)
+                x = block(x, mems[0], self_mask=cmask, mem_bias=mb)
             logits = model.decoder.lm_head(model.decoder.norm(x))[:, -1, :]
             logp = torch.log_softmax(logits.float(), dim=-1)
         else:
             probs = None
             for mem in mems:
-                x = model.decoder.token_embed(seq) + model.decoder.pos_embed[:, :T, :]
-                if bbox_t is not None:
-                    x = x + model.decoder.bbox_mlp(bbox_t)
+                x = _dec_input(model.decoder, seq, T, bbox_t)
+                mb = _dec_mem_bias(model.decoder, bbox_t, mem.shape[1])
                 for block in model.decoder.blocks:
-                    x = block(x, mem, self_mask=cmask)
+                    x = block(x, mem, self_mask=cmask, mem_bias=mb)
                 logits = model.decoder.lm_head(model.decoder.norm(x))[:, -1, :]
                 p = torch.softmax(logits.float(), dim=-1)
                 probs = p if probs is None else probs + p

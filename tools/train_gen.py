@@ -1404,6 +1404,9 @@ def main() -> None:
     ap.add_argument("--style-hi", type=float, default=4.0,
                     help="cap on a style's sampling weight (guard against over-fitting a "
                          "narrow subset)")
+    ap.add_argument("--bbox-mode", choices=["embed", "bias"], default="embed",
+                    help="embed: add the box to the token embedding; bias: penalise "
+                         "memory tokens outside the box inside cross-attention")
     ap.add_argument("--bbox", action="store_true",
                     help="give the decoder the box the token being written occupies, derived from "
                          "the IDS prefix (model/ids_geom.py). The branch is zero-initialised, so "
@@ -1426,8 +1429,10 @@ def main() -> None:
                          "copying 600k images next to the codecharts")
     ap.add_argument("--allow-extj-mix", action="store_true",
                     help="DO NOT USE for the zero-shot headline: lets mix rows name Ext J "
-                         "characters, which reproduces GlyphStudio's own exposure protocol so "
-                         "that the size of that advantage can be measured and stated")
+                         "characters, which prices the exposure advantage (what a model that "
+                         "has seen the holdout characters would score) under our own protocol. "
+                         "GlyphStudio is an independent system and whether it saw them is "
+                         "unknown, so the resulting number is a bound, not a reproduction")
     ap.add_argument("--mix-rows", type=int, default=0,
                     help="how many rows to keep from --mix-labels (0 = all). Sampling is seeded, so "
                          "two runs that name the same number see the same subset")
@@ -1557,9 +1562,10 @@ def main() -> None:
         # is empty by construction; requiring it silently dropped every generated
         # corpus (measured: 200 k nested rows became 0) while the run still looked
         # healthy.  The Ext J exclusion only applies to rows that name a character,
-        # and `--allow-extj-mix` exists only to reproduce GlyphStudio's own protocol
-        # (its IDS branch trains on the holdout characters) for a clearly labelled
-        # diagnostic; it must never be used for the zero-shot headline.
+        # and `--allow-extj-mix` exists only to price the exposure advantage under our
+        # own protocol (for a clearly labelled diagnostic); it must never be used for the
+        # zero-shot headline. GlyphStudio's training list is not public, so its numbers
+        # are not evidence that it trained on these characters.
         pool_rows = [
             e for e in pool_rows
             if e.get("ids") and (args.allow_extj_mix or not is_extj(e.get("composed") or ""))
@@ -1733,6 +1739,7 @@ def main() -> None:
         enc_vit_name=args.enc_vit_model,
     ).to(device)
     model.uses_bbox = bool(args.bbox)
+    model.decoder.bbox_mode = args.bbox_mode
     # Record the resolved architecture so a checkpoint always rebuilds as itself.
     args.enc_depths = list(model.enc_depths)
     _grid = model.encoder.out_grid
