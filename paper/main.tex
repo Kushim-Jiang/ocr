@@ -173,8 +173,11 @@ reward training and is not evaluated as a standalone OCR system.
 
 None of these studies single-glyph open-vocabulary recognition on unseen characters with a
 description-level metric. Outside the formal literature, we found two implementations that
-expose image-to-\ids{} as the main function: GlyphStudio 0.1.0, a third-party package that
-writes one-level decompositions, and han2ids v0.5, a public character-level model. We use
+expose image-to-\ids{} as the main function: GlyphStudio
+0.1.0\footnote{\url{https://pan.baidu.com/s/1T21-WqOSUfyZdJe0Fo14FQ}; third-party
+package, training list not included}, a third-party package that
+writes one-level decompositions, and han2ids
+v0.5\footnote{\url{https://github.com/mkpoli/han2ids}}, a public character-level model. We use
 both implementations as external systems in our comparison.
 
 \paragraph{Synthetic data and constrained decoding.}
@@ -432,9 +435,7 @@ Ceiling (gold description vs.\ gold label) & 1.0000 & 0.9753 & -- \\
 \end{table}
 
 Three readings, kept separate. First, \vsids{} is 14.5 points above the external
-description system.\footnote{Third-party package \textsf{GlyphStudio} 0.1.0; we audited
-its architecture and vocabulary from the distributed files. Its training list is not
-included.} That system writes one level from a 3,176-component alphabet, and its ceiling
+description system. That system writes one level from a 3,176-component alphabet, and its ceiling
 on this column is 0.7551; its measured 0.7432 is therefore close to its design limit. Our advantage measures the ability to write the reference's stroke-level language,
 not a better recognition rate. Second, \vschar{} is 3.0 points \emph{below} that system,
 and we do not know why. Its training list is not public, so the gap cannot be attributed
@@ -442,8 +443,7 @@ to exposure without evidence. The only exposure price we can measure is our own:
 fine-tune on the 4,405 holdout rows, \vschar{} rises from 0.9344 to 0.9700 and \vsids{}
 from 0.8883 to 0.9798. That is a diagnostic of fitting, not a generalization result, and
 the +3.56-point character gain is the same order as the 3.0-point gap. Same order is not
-the same cause. Third, against the prior open-vocabulary description
-system\footnote{\url{https://github.com/mkpoli/han2ids}} we lead on
+the same cause. Third, against the prior open-vocabulary description system we lead on
 both columns (+15.9 and +26.7 points); that system uses character leaves only and cannot
 write a stroke program, which is a different trade-off, not a failure of its model.
 
