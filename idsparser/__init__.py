@@ -14,6 +14,7 @@ Examples:
 """
 
 from .levels import Conversion, IDSLevels, convert, convert_char, default_levels
+from .normalize_expression import normalise_expression
 from .normalize_lv1 import normalise_text
 from .parser import (
     IDSLeaf,
@@ -51,6 +52,7 @@ __all__ = [
     "load_ids_str",
     "get_ids",
     "normalise_text",
+    "normalise_expression",
     "convert",
     "convert_char",
     "default_levels",
