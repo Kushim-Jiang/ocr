@@ -58,7 +58,7 @@ compositions that are deliberately not characters. On the 4,298-character
 Unicode~17 Extension~J holdout, with no Extension~J character in training, it describes
 93.44\% of glyphs correctly and 88.83\% of reference labels up to a deterministic normal
 form. The label number is 14.5 points above a third-party description system whose
-one-level output language caps it at 0.7551; that system's character accuracy is 3.0
+dictionary-level output language caps it at 0.7551; that system's character accuracy is 3.0
 points above ours, and we do not know why. The more portable result is diagnostic:
 23.7\% of the reference labels were unreachable by our original vocabulary, and repairing
 the alphabet moved character accuracy from 71.4\% to 92.4\% with no change to the network.
@@ -172,11 +172,18 @@ fine-grained structural reward \cite{xie2026idspec}. The recognizer is discarded
 reward training and is not evaluated as a standalone OCR system.
 
 None of these studies single-glyph open-vocabulary recognition on unseen characters with a
-description-level metric. Outside the formal literature, we found two implementations that
-expose image-to-\ids{} as the main function: GlyphStudio
+description-level metric. The sparsity is not an artifact of our search. Chinese OCR has
+been organized around closed inventories: datasets, metrics, and deployment all assume a
+character label, whereas an IDS output has no standard benchmark, no agreed equivalence,
+and expensive annotation. Most structure-aware work therefore keeps decomposition as an
+intermediate representation and stops at the character label. The few direct generators
+address adjacent goals---annotation, faked-character detection, rendering reward---rather
+than recognition, which is why the direct line is short. Outside the formal literature, we
+found two implementations that expose image-to-\ids{} as the \mbox{main function}:
+GlyphStudio
 0.1.0\footnote{Third-party package; the distributed archive contains the two checkpoints
 and inference code, but its training list is not included.}, a third-party package that
-writes one-level decompositions, and han2ids
+writes recursive character-level decompositions, and han2ids
 v0.5\footnote{\url{https://github.com/mkpoli/han2ids}}, a public character-level model. We use
 both implementations as external systems in our comparison.
 
@@ -414,7 +421,8 @@ system is scored on the same images, with the same normal form and the same gold
 \setlength{\tabcolsep}{7pt}
 \caption{Extension~J holdout (4,405 rows, 4,298 characters). \vschar: the prediction
 describes the gold character. \vsids: it describes the gold label. The External
-description system writes one-level decompositions only, so its \vsids{} is capped at
+description system writes the dictionary's character-level decompositions (which may be
+nested), so its \vsids{} is capped at
 0.7551 by its output language; the gap in that column measures expressive reach, not
 recognition quality. The closed-inventory head is not a description system and its
 characters are all in its inventory, so it is not an unseen-character result.}
@@ -435,7 +443,8 @@ Ceiling (gold description vs.\ gold label) & 1.0000 & 0.9753 & -- \\
 \end{table}
 
 Three readings, kept separate. First, \vsids{} is 14.5 points above the external
-description system. That system writes one level from a 3,176-component alphabet, and its ceiling
+description system. That system writes the dictionary's character-level decompositions
+from a 3,176-component alphabet (recursively, when a part is outside it), and its ceiling
 on this column is 0.7551; its measured 0.7432 is therefore close to its design limit. Our advantage measures the ability to write the reference's stroke-level language,
 not a better recognition rate. Second, \vschar{} is 3.0 points \emph{below} that system,
 and we do not know why. Its training list is not public, so the gap cannot be attributed
