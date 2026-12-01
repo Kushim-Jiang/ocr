@@ -147,14 +147,12 @@ entirely from that single repair.
 \section{Related Work}
 \label{sec:related}
 
-\paragraph{Decomposition-aware OCR.}
 Surveys of Chinese character recognition document a long line of decomposition-aware
 classifiers that predict radicals, strokes, or component trees rather than whole
 characters \cite{kim2024review,zhang2021survey}. Structure helps most for rare or unseen
 characters, but in these systems it is an intermediate representation: the output is a
 character label from a closed inventory, and the reported number is character accuracy.
 
-\paragraph{Direct \ids{} output.}
 Three recent works are closest, but their goals differ. Lin et al.\ study automatic
 annotation of description sequences for character databases, motivated by the cost of
 manual IDS annotation; they train Transformer models to generate the sequence token by
@@ -183,11 +181,10 @@ found two implementations that expose image-to-\ids{} as the \mbox{main function
 GlyphStudio
 0.1.0\footnote{Third-party package; the distributed archive contains the two checkpoints
 and inference code, but its training list is not included.}, a third-party package that
-writes recursive character-level decompositions, and han2ids
+writes one-level decompositions, and han2ids
 v0.5\footnote{\url{https://github.com/mkpoli/han2ids}}, a public character-level model. We use
 both implementations as external systems in our comparison.
 
-\paragraph{Synthetic data and constrained decoding.}
 Synthetic text has long supplied the volume that scene-text recognizers need
 \cite{jaderberg2014synthetic,gupta2016synthetic}. For CJK glyphs, the analogous move is to
 render characters in many typefaces and to compose parts into arrangements that no font
@@ -203,8 +200,7 @@ reachability, arrangement, and exposure alongside accuracy.
 
 \subsection{Output language}
 An \ids{} is a prefix
-expression\footnote{\url{https://www.unicode.org/versions/Unicode17.0.0/}}. With $c$ a
-terminal and $o$ one of the sixteen \idc{}s, the grammar is
+expression. With $c$ a terminal and $o$ one of the sixteen \idc{}s, the grammar is
 \begin{equation}
 S \;::=\; c \;\mid\; o(S) \;\mid\; o(S,S) \;\mid\; o(S,S,S).
 \label{eq:grammar}
