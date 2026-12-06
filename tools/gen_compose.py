@@ -129,7 +129,15 @@ def compose(job):
     for i in range(start, start + count):
         op, n, axis, _ = rng.choices(OPS, weights=[o[3] for o in OPS])[0]
         names = rng.sample(pool, n)
-        ids = [ids_of[c] for c in names]
+        # ``--char-labels`` names each part with its character instead of splicing
+        # the part's stroke decomposition: that is the economical dialect the
+        # compact checkpoint writes, and it makes the label one operator deep.
+        if CHAR_LABELS:
+            ids = names
+        elif NAME_INV:
+            ids = [c if c in NAME_INV else ids_of[c] for c in names]
+        else:
+            ids = [ids_of[c] for c in names]
         if sum(len(s) for s in ids) + 1 > 88:
             continue
         canvas = Image.new("L", (SIZE, SIZE), 255)
@@ -176,14 +184,49 @@ def compose(job):
 PARTS: dict[str, dict[str, str]] = {}
 IDS: dict[str, str] = {}
 OUT_DIR = "data_compose"
+CHAR_LABELS = False
+NAME_INV: set[str] = set()
 
 
-def _init(labels: str, max_chars: int, out_dir: str, chart: bool = False, root: str = "") -> None:
+def _allowed_parts(parts: dict[str, dict[str, str]], vocab: str) -> dict[str, dict[str, str]]:
+    """Keep only fonts that still cover >=200 parts after the vocabulary filter."""
+    if not vocab:
+        return parts
+    allowed = {ln for ln in Path(vocab).read_text(encoding="utf-8").splitlines()
+               if len(ln) == 1 and not ln.isspace()}
+    out = {f: {c: p for c, p in m.items() if c in allowed} for f, m in parts.items()}
+    return {f: m for f, m in out.items() if len(m) >= 200}
+
+
+def _init(labels: str, max_chars: int, out_dir: str, chart: bool = False, root: str = "",
+          char_labels: bool = False, shallow: bool = False, parts_vocab: str = "",
+          name_inventory: str = "") -> None:
     """Load the indexes once per worker: re-reading 800 k label rows per chunk is
     the whole cost of this generator otherwise."""
-    global PARTS, IDS, OUT_DIR, FONT_ROOT
+    global PARTS, IDS, OUT_DIR, FONT_ROOT, CHAR_LABELS, OPS, NAME_INV
     PARTS = load_chart_parts(max_chars) if chart else load_parts(Path(labels), max_chars)
     IDS, OUT_DIR = load_ids(), out_dir
+    CHAR_LABELS = char_labels
+    if name_inventory:
+        # The compact training dialect: a part whose character is in the inventory
+        # is written as that character, everything else is spelled with its stroke
+        # decomposition.  Without this, a composition labels a common part in
+        # strokes while the rest of the corpus names it, and the two targets
+        # contradict each other.
+        NAME_INV = {ln for ln in Path(name_inventory).read_text(encoding="utf-8").splitlines()
+                    if len(ln) == 1 and not ln.isspace()}
+    if parts_vocab:
+        # Compose only from parts the model can actually name.  The raw font
+        # coverage is full of rare Ext B glyphs, which no vocabulary token spells;
+        # the compact vocabulary is the set of named parts (tools/build_compact.py).
+        PARTS = _allowed_parts(PARTS, parts_vocab)
+    if shallow:
+        # Only the two-part layouts: the IRG WS2024 labels this set is built for
+        # are one operator deep 92% of the time, and the existing nest/deep sets
+        # already cover 4-9 levels.
+        OPS = [("⿰", 2, "h", 0.55), ("⿱", 2, "v", 0.25),
+               ("⿸", 2, "surround", 0.06), ("⿺", 2, "surround", 0.04),
+               ("⿰", 2, "h", 0.05), ("⿱", 2, "v", 0.05)]
     if root:
         FONT_ROOT = Path(root)
 
@@ -200,10 +243,20 @@ def main() -> None:
     ap.add_argument("--chart-parts", action="store_true",
                     help="compose from the codechart renders (same style as the holdout) instead of the fonts")
     ap.add_argument("--parts-root", default="data_fonts384")
+    ap.add_argument("--char-labels", action="store_true",
+                    help="label each part with its character (one operator deep), not its stroke decomposition")
+    ap.add_argument("--shallow", action="store_true",
+                    help="restrict to two-part layouts (the depth distribution of the WS2024 labels)")
+    ap.add_argument("--parts-vocab", default="",
+                    help="one-token-per-line vocabulary; only parts whose character is a token are used")
+    ap.add_argument("--name-inventory", default="",
+                    help="name a part when its character is in this vocabulary, else spell it "
+                         "(the compact training dialect)")
     args = ap.parse_args()
 
     parts = (load_chart_parts(args.max_ids_chars) if args.chart_parts
              else load_parts(Path(args.font_labels), args.max_ids_chars))
+    parts = _allowed_parts(parts, args.parts_vocab)
     print(f"parts: {len(parts)} fonts, {sum(len(m) for m in parts.values())} "
           f"(font, character) pairs", flush=True)
 
@@ -227,7 +280,8 @@ def main() -> None:
     t0 = time.time()
     with Pool(args.workers, initializer=_init,
               initargs=(args.font_labels, args.max_ids_chars, args.out_dir, args.chart_parts,
-                        "data_hi/images" if args.chart_parts else args.parts_root)) as pool:
+                        "data_hi/images" if args.chart_parts else args.parts_root,
+                        args.char_labels, args.shallow, args.parts_vocab, args.name_inventory)) as pool:
         for res in pool.imap_unordered(compose, jobs):
             rows.extend(res)
             if len(rows) // 20000 != (len(rows) - len(res)) // 20000:

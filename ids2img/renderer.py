@@ -375,12 +375,18 @@ class ZiToolsRenderer:
         # Try SVG first (native vector format)
         svg_content = data.get("svg", "")
         if svg_content:
+            # The API returns filled outline polygons joined by ``|``, not SVG
+            # elements: ``M 14,99 L 186,99 186,103 14,103|M ...``.  Inserting the
+            # raw string into an <svg> renders nothing (the tool returned blank
+            # images), so each segment has to become a <path>.
+            segments = [s.strip() for s in svg_content.split("|") if s.strip()]
+            body = "".join(f'<path d="{s}" fill="black"/>' for s in segments)
             svg_xml = (
                 f'<svg xmlns="http://www.w3.org/2000/svg" '
                 f'width="200" height="200" viewBox="0 0 200 200">'
                 f'<rect width="200" height="200" fill="white"/>'
                 f'<g transform="translate(0,0)">'
-                f"{svg_content}"
+                f"{body}"
                 f"</g></svg>"
             )
             png_data = cairosvg.svg2png(

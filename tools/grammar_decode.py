@@ -259,6 +259,7 @@ def constrained_beam(
     bigram_allow: torch.Tensor | None = None,
     parts: list | None = None,
     use_bbox: bool | None = None,
+    start_tokens: list[int] | None = None,
 ):
     """Beam search over well-formed IDS only; returns sequences ending in EOS.
 
@@ -302,6 +303,11 @@ def constrained_beam(
     mems = [m.repeat_interleave(beam, dim=0) for m in
             (raw_mem if isinstance(raw_mem, (list, tuple)) else [raw_mem])]
     seq = torch.full((B * beam, 1), bos_id, dtype=torch.long, device=device)
+    if start_tokens:
+        # A forced prefix (e.g. the output-dialect marker) is fed to the decoder but
+        # never advances the grammar: it is not part of the IDS tree.
+        extra = torch.tensor(list(start_tokens), dtype=torch.long, device=device)
+        seq = torch.cat([seq, extra.view(1, -1).repeat(B * beam, 1)], dim=1)
     scores = torch.full((B * beam,), float("-inf"), device=device)
     scores[::beam] = 0.0
     states: list[list[int]] = [gram.start() for _ in range(B * beam)]

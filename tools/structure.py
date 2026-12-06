@@ -120,10 +120,18 @@ def merge_rules(*tables: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...
 
 
 class Normalizer:
-    """Canonical forms of IDS strings under one rule table."""
+    """Canonical forms of IDS strings under one rule table.
 
-    def __init__(self, rules: dict[str, tuple[str, ...]]):
+    ``ignore_suffix`` relaxes the dictionary's variant marking: a suffixed leaf
+    (``木d``) is expanded through its base character exactly like ``木``.  Use it
+    when the gold label does not state variants -- the WS2024 projection writes
+    plain characters while a model trained on enhanced IDS emits ``木d``, and the
+    suffix is then the metric's noise, not the reader's error.
+    """
+
+    def __init__(self, rules: dict[str, tuple[str, ...]], ignore_suffix: bool = False):
         self.rules = rules
+        self.ignore_suffix = ignore_suffix
         # Memoised per instance: a label set repeats the same characters and the
         # same predictions many times.  Only expansions are cached, never the
         # equality answer, so a shared cache cannot change a result.
@@ -183,8 +191,9 @@ class Normalizer:
             char = node.char
             paths = self.rules.get(char)
             # A suffix (``木d``) names a variant, not the base glyph, so it is
-            # never expanded through the base character's paths.
-            if not paths or char in stack or node.suffix:
+            # never expanded through the base character's paths -- unless the
+            # caller asked for a variant-free comparison.
+            if not paths or char in stack or (node.suffix and not self.ignore_suffix):
                 return frozenset({("C", char)})
             inner = stack | {char}
             out: set[tuple] = set()
