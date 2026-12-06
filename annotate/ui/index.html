@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>缺结构 · IDS 标注</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f6fed'/%3E%3Ctext x='16' y='23' font-size='16' font-family='sans-serif' fill='white' text-anchor='middle'%3EIDS%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/fonts/fonts.css">
+  <link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<div class="layout">
+  <aside class="side">
+    <div class="brand">
+      <div class="mark" id="brand-mark">IDS</div>
+      <div>
+        <h1>IDS 标注</h1>
+        <p class="sub" id="brand-sub">缺结构</p>
+      </div>
+    </div>
+
+    <div class="progress">
+      <div class="bar"><i id="bar"></i></div>
+      <div class="progress-line"><span id="progress-text">加载中…</span><span id="progress-pct"></span></div>
+    </div>
+
+    <nav class="filters" id="filters">
+      <button type="button" data-filter="all" class="on">全部 <b id="c-all">0</b></button>
+      <button type="button" data-filter="todo">未标注 <b id="c-todo">0</b></button>
+      <button type="button" data-filter="done">已标注 <b id="c-done">0</b></button>
+      <button type="button" data-filter="agree">两模型一致 <b id="c-agree">0</b></button>
+      <button type="button" data-filter="lv1" title="写法不同、折成 lv1 后是同一个字">仅 lv1 一致 <b id="c-lv1">0</b></button>
+    </nav>
+
+    <nav class="filters groups" id="group-filters"></nav>
+
+    <label class="auto-jump"><input type="checkbox" id="auto-jump" checked> 保存后跳到下一条未标注</label>
+    <button type="button" class="export" id="export">导出 TSV</button>
+
+    <details class="legend" open>
+      <summary>结构符号</summary>
+      <div class="legend-grid">
+        <span><b>⿰</b>左右</span><span><b>⿱</b>上下</span>
+        <span><b>⿲</b>左中右</span><span><b>⿳</b>上中下</span>
+        <span><b>⿴</b>全包围</span><span><b>⿵</b>上三包围</span>
+        <span><b>⿶</b>下三包围</span><span><b>⿷</b>左三包围</span>
+        <span><b>⿸</b>左上包围</span><span><b>⿹</b>右上包围</span>
+        <span><b>⿺</b>左下包围</span><span><b>⿻</b>重叠</span>
+      </div>
+    </details>
+
+    <div class="hint">
+      <p>点模型候选填入输入框；两模型 top-1 相同、或折成 <b>lv1</b> 后相同，都会自动预填。</p>
+      <p>带「现有 ids」的条目：<span class="wild">⬚</span> / <span class="wild">？</span> 是还没认出来的部件，
+        点「填入」把它放进输入框，改掉通配符再保存。</p>
+      <p>候选右侧的 <code>lv1</code> 是 <a href="https://zi.tools" target="_blank" rel="noreferrer">ids.zi.tools</a>
+        把子结构折成整字后的写法（<code>⿰亻⿱屮虫</code> → <code>⿰亻𧈪</code>），
+        两条写法不同但 lv1 相同，就是同一个字。</p>
+      <p>标注保存在 <code>annotate/data/annotations.ndjson</code>。</p>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="models" id="models">正在加载模型预测…</div>
+      <div class="rule">两模型 lv1 相同（含逐字相同） <span class="eq">=</span> 默认提案</div>
+    </header>
+
+    <div id="list" class="list"></div>
+    <nav class="pager" id="pager" hidden></nav>
+    <div id="empty" class="empty" hidden>这个筛选下没有字。</div>
+  </main>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script src="/ui/app.js"></script>
+</body>
+</html>

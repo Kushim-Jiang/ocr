@@ -1,0 +1,18 @@
+{
+ "total": 2452923,
+ "pure13": 1723804,
+ "transform11": 527401,
+ "noop": 3986,
+ "pure4": 10804,
+ "pure5": 17927,
+ "other": 169001,
+ "measured_rates": {
+  "pure13": 1.0,
+  "transform11": 1.0,
+  "noop": 1.0,
+  "pure4": 0.9,
+  "pure5": 0.0
+ },
+ "estimated_exact_coverage": 0.9233533217308493,
+ "remaining_uncovered": 0.0688978007055256
+}
