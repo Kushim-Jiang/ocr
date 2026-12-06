@@ -57,6 +57,8 @@ def model_kwargs_from_checkpoint(ck: dict) -> dict:
         "enc_pos": ca.get("enc_pos", False),
         "enc_vit": ca.get("enc_vit", False),
         "enc_vit_name": ca.get("enc_vit_name") or ca.get("enc_vit_model", ""),
+        "enc_pplcnet": ca.get("enc_pplcnet", False),
+        "embed_scale": ca.get("embed_scale", 1.0),
     }
 
 
@@ -101,13 +103,20 @@ class IDSOCRModel(nn.Module):
         enc_pos: bool = False,
         enc_vit: bool = False,
         enc_vit_name: str = "",
+        enc_pplcnet: bool = False,
+        embed_scale: float = 1.0,
     ):
         super().__init__()
         self.bos_id = bos_id
         self.eos_id = eos_id
         self.pad_id = pad_id
 
-        if enc_vit:
+        if enc_pplcnet:
+            from model.pplcnet_enc import PPEncoder
+
+            self.encoder = PPEncoder(out_dim=embed_dim, img_size=img_size, drop=dropout)
+            self.enc_pos_effective = True
+        elif enc_vit:
             # A pretrained ImageNet-21k ViT-S/16.  It carries its own absolute
             # position embeddings, so `enc_pos` is irrelevant here (and recorded as
             # True below so that any tool reading the checkpoint knows the model is
@@ -140,6 +149,7 @@ class IDSOCRModel(nn.Module):
             num_heads=num_heads,
             max_seq_len=max_seq_len,
             dropout=dropout,
+            embed_scale=embed_scale,
         )
         # Set by the trainer/evaluator from the checkpoint: a model trained with the
         # layout feature must also be *decoded* with it, or the decoder sees a

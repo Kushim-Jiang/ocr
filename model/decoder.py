@@ -74,10 +74,12 @@ class TransformerDecoder(nn.Module):
         num_heads: int = 8,
         max_seq_len: int = 128,
         dropout: float = 0.1,
+        embed_scale: float = 1.0,
     ):
         super().__init__()
         self.embed_dim = embed_dim
         self.max_seq_len = max_seq_len
+        self.embed_scale = embed_scale
 
         self.token_embed = nn.Embedding(vocab_size, embed_dim)
         self.pos_embed = nn.Parameter(torch.randn(1, max_seq_len, embed_dim) * 0.02)
@@ -146,7 +148,7 @@ class TransformerDecoder(nn.Module):
         device = tokens.device
 
         # Token + position embeddings
-        x = self.token_embed(tokens)  # (B, T, D)
+        x = self.token_embed(tokens) * self.embed_scale  # (B, T, D)
         x = x + self.pos_embed[:, :T, :]
         mem_bias = None
         if bbox is not None:
@@ -218,7 +220,7 @@ class TransformerDecoder(nn.Module):
         for step in range(max_len - 1):
             T = tokens.shape[1]
 
-            x = self.token_embed(tokens) + self.pos_embed[:, :T, :]
+            x = self.token_embed(tokens) * self.embed_scale + self.pos_embed[:, :T, :]
             mask = self._causal_mask(T, device)
 
             for block in self.blocks:

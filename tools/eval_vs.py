@@ -80,9 +80,71 @@ def pool_memory(mem: torch.Tensor, k: int) -> torch.Tensor:
 
 
 @torch.no_grad()
+
+def canonicalize_glyph(im, size=224, coverage=0.708):
+    """Crop to ink, centre on a square canvas at the training coverage.
+
+    Removes the whitespace/margin axis: a glyph pasted at a corner and the same
+    glyph centred must reach the encoder with the same scale and position.
+    """
+    from PIL import ImageOps
+    if im.mode in ("RGBA", "LA") or "transparency" in im.info:
+        bg = Image.new("RGBA", im.size, "white"); bg.alpha_composite(im.convert("RGBA")); im = bg.convert("L")
+    else:
+        im = im.convert("L")
+    a = np.asarray(im)
+    border = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
+    if np.median(border) < 127:
+        im = ImageOps.invert(im)
+    a = np.asarray(im)
+    ys, xs = np.where(a < 200)
+    if len(xs) < 3:
+        return im.resize((size, size), Image.BILINEAR)
+    im = im.crop((int(xs.min()), int(ys.min()), int(xs.max() + 1), int(ys.max() + 1)))
+    inner = max(1, round(size * coverage))
+    im.thumbnail((inner, inner), Image.Resampling.LANCZOS)
+    out = Image.new("L", (size, size), 255)
+    out.paste(im, ((size - im.width) // 2, (size - im.height) // 2))
+    return out
+
+
+def smart_normalize(im, size=224, coverage=0.708, asym=0.12):
+    """Use raw resize for a centred glyph; canonicalize only when margins are asymmetric.
+
+    Tight crop-and-centre is what creates the `⿺⿷匚虒虒` over-segmentation on a
+    centred book-scan glyph; but raw resize fails when the glyph is pasted into a
+    corner.  The ink bbox margins tell the two cases apart.
+    """
+    im = im.convert("L")
+    a = np.asarray(im)
+    ys, xs = np.where(a < 200)
+    if len(xs) < 3:
+        return im.resize((size, size), Image.BILINEAR)
+    h, w = a.shape
+    left, right = xs.min(), w - 1 - xs.max()
+    top, bottom = ys.min(), h - 1 - ys.max()
+    if max(left, right, top, bottom) - min(left, right, top, bottom) > asym * max(w, h):
+        return canonicalize_glyph(im, size, coverage)
+    return im.resize((size, size), Image.BILINEAR)
+
+
+def center_glyph(im, size=224):
+    """Crop to ink and centre without changing the glyph's scale/coverage."""
+    im = im.convert("L")
+    a = np.asarray(im)
+    ys, xs = np.where(a < 200)
+    if len(xs) < 3:
+        return im.resize((size, size), Image.BILINEAR)
+    ink = im.crop((int(xs.min()), int(ys.min()), int(xs.max() + 1), int(ys.max() + 1)))
+    side = max(im.size)
+    out = Image.new("L", (side, side), 255)
+    out.paste(ink, ((side - ink.width) // 2, (side - ink.height) // 2))
+    return out.resize((size, size), Image.BILINEAR)
+
 def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_pool, len_alpha=0.0,
             scales=None, dialect_filter=False, dialect_mask=False, bigram_allow=None,
-            extras=None, use_bbox=False):
+            extras=None, use_bbox=False, start_tokens=None, gs_normalize=False,
+            canonicalize=False, smart=False, center=False):
     """Decode each image; ``scales`` > one entry averages the views' distributions.
 
     A single scale is the production path.  With several, every view is encoded and
@@ -98,13 +160,23 @@ def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_po
         chunk = images[s : s + batch]
         mems = []
         for side in sides:
+            if center:
+                ims = [center_glyph(im, side) for im in chunk]
+            elif smart:
+                ims = [smart_normalize(im, side) for im in chunk]
+            elif canonicalize:
+                ims = [canonicalize_glyph(im, side) for im in chunk]
+            elif gs_normalize:
+                from tools.train_gen import gs_normalize_image
+                ims = [gs_normalize_image(im, side) for im in chunk]
+            else:
+                ims = [im.convert("L").resize((side, side), Image.BILINEAR) for im in chunk]
             xb = torch.stack(
                 [
                     torch.from_numpy(
-                        np.asarray(im.convert("L").resize((side, side), Image.BILINEAR),
-                                   dtype=np.float32) / 127.5 - 1.0
+                        np.asarray(im, dtype=np.float32) / 127.5 - 1.0
                     )[None]
-                    for im in chunk
+                    for im in ims
                 ]
             ).to(device)
             mems.append(pool_memory(model.encoder(xb), mem_pool))
@@ -117,7 +189,7 @@ def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_po
             model, None, tok._id_to_token, tok.bos_id, tok.eos_id, beam=beam, max_len=max_len,
             grammar=gram, return_n=beam, len_alpha=len_alpha,
             memory=mems if len(mems) > 1 else mems[0], dialect_mask=dialect_mask,
-            bigram_allow=bigram_allow, use_bbox=use_bbox,
+            bigram_allow=bigram_allow, use_bbox=use_bbox, start_tokens=start_tokens,
             parts=([(model, mems)]
                    + list(zip([m2 for m2, _ in (extras or [])], extra_mems)))
             if extras else None,
@@ -125,7 +197,13 @@ def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_po
         for e in seqs:
             if e and isinstance(e[0], int):
                 e = [e]
-            texts = [tok.decode(c, strip_special=True) for c in (e or [])]
+            # The forced prefix is decoder input, not part of the answer: drop BOS
+            # and then the prefix tokens before decoding.
+            skip = len(start_tokens or [])
+            texts = []
+            for c in (e or []):
+                ids = c[1:] if (c and c[0] == tok.bos_id) else c
+                texts.append(tok.decode(ids[skip:], strip_special=True))
             if dialect_filter:
                 keep = [t for t in texts if not _dialect_violation(t)]
                 texts = keep or texts
@@ -141,6 +219,7 @@ def main() -> None:
     ap.add_argument("--source", choices=["hi", "lo"], default="hi")
     ap.add_argument("--beam", type=int, default=4)
     ap.add_argument("--batch", type=int, default=6)
+    ap.add_argument("--canonicalize", action="store_true")
     ap.add_argument("--bigram-mask", action="store_true",
                     help="forbid token pairs the training labels never contain (0/4405 holdout "
                          "gold labels use one, so no correct answer is removed)")
@@ -159,6 +238,7 @@ def main() -> None:
     ap.add_argument("--ensemble", default="",
                     help="comma-separated extra checkpoints whose per-step distributions are "
                          "averaged with the primary one (same tokenizer required)")
+    ap.add_argument("--start-token", default="", help="forced first decoder token (output dialect)")
     ap.add_argument("--out", default="", help="write per-row predictions as JSON here")
     args = ap.parse_args()
 
@@ -197,7 +277,8 @@ def main() -> None:
     if extras:
         print(f"ensemble: {ckpt.stem} + " + " + ".join(str(i) for i in range(len(extras))), flush=True)
     root = ROOTS[args.source]
-    rows = [json.loads(l) for l in (root / "labels_extj.jsonl").read_text(encoding="utf-8").splitlines() if l]
+    rows = [json.loads(line) for line in
+            (root / "labels_extj.jsonl").read_text(encoding="utf-8").splitlines() if line]
     if args.n:
         rows = rows[: args.n]
     images = [Image.open(root / "images" / r["file"]) for r in rows]
@@ -215,7 +296,11 @@ def main() -> None:
                     mem_pool, len_alpha=args.len_alpha, scales=args.tta_scales,
                     dialect_filter=args.dialect_filter, dialect_mask=args.dialect_mask,
                     bigram_allow=bigram_allow, extras=extras,
-                    use_bbox=bool(a.get("bbox", False)))
+                    use_bbox=bool(a.get("bbox", False)),
+                    gs_normalize=bool(a.get("enc_pplcnet", False)),
+                    canonicalize=getattr(args, "canonicalize", False),
+                    start_tokens=([tok._token_to_id[args.start_token]]
+                                  if args.start_token else None))
 
     hits_char = hits_ids = hits_exact = hits_any_char = hits_any_ids = 0
     dump = []

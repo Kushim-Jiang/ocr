@@ -42,6 +42,22 @@ def test_symmetric():
     assert same_structure(a, b) == same_structure(b, a) is True
 
 
+def test_suffix_is_variant_marking_unless_ignored():
+    """A suffixed leaf names a variant; ``ignore_suffix`` compares the base glyph.
+
+    WS2024 gold labels state characters, not variants, so that set is scored with
+    the relaxed rule (``tools.ws2024``); every other caller keeps the strict one.
+    """
+    from tools.structure import Normalizer, load_rules
+
+    rules = load_rules()
+    assert Normalizer(rules).same("木d", "木") is False
+    relaxed = Normalizer(rules, ignore_suffix=True)
+    assert relaxed.same("木d", "木") is True
+    assert relaxed.same("口.", "口") is True
+    assert relaxed.same("⿰木d口.", "⿰木口") is True
+
+
 def test_unparseable_is_not_equal():
     assert same_structure("###", "木") is False
 

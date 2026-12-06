@@ -591,6 +591,62 @@ def expand_crop_rows(
     return out
 
 
+
+def gs_normalize_image(im, size=128, pad=0.06):
+    """GlyphStudio's crop-to-ink + 6% pad normalization (render_utils.py)."""
+    from PIL import ImageOps
+    if im.mode in ("RGBA", "LA") or "transparency" in im.info:
+        bg = Image.new("RGBA", im.size, "white")
+        bg.alpha_composite(im.convert("RGBA"))
+        im = bg.convert("L")
+    else:
+        im = im.convert("L")
+    a = np.asarray(im)
+    border = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
+    if np.median(border) < 127:
+        im = ImageOps.invert(im)
+    a = np.asarray(im)
+    ys, xs = np.where(a < 200)
+    if len(xs) < 3:
+        return im.resize((size, size), Image.Resampling.BILINEAR)
+    im = im.crop((int(xs.min()), int(ys.min()), int(xs.max() + 1), int(ys.max() + 1)))
+    inner = round(size * (1 - 2 * pad))
+    im.thumbnail((inner, inner), Image.Resampling.LANCZOS)
+    out = Image.new("L", (size, size), 255)
+    out.paste(im, ((size - im.width) // 2, (size - im.height) // 2))
+    return out
+
+
+class BookAug:
+    """Woodblock/scan degradations: ink bleed, erosion, low-res, paper noise, JPEG."""
+    def __init__(self, p: float = 0.6):
+        self.p = p
+    def __call__(self, im):
+        import io, random
+        from PIL import ImageFilter
+        if random.random() >= self.p:
+            return im
+        op = random.choice(["bleed", "erode", "lowres", "noise", "jpeg", "blur"])
+        if op == "bleed":
+            return im.filter(ImageFilter.MaxFilter(3))
+        if op == "erode":
+            return im.filter(ImageFilter.MinFilter(3))
+        if op == "blur":
+            return im.filter(ImageFilter.GaussianBlur(random.uniform(0.4, 1.2)))
+        if op == "lowres":
+            w, h = im.size
+            f = random.uniform(0.45, 0.75)
+            return im.resize((max(8, int(w * f)), max(8, int(h * f))), Image.BILINEAR).resize((w, h), Image.BILINEAR)
+        if op == "noise":
+            import numpy as np
+            a = np.asarray(im, dtype=np.float32)
+            a = np.clip(a + np.random.default_rng().normal(0, random.uniform(3, 10), a.shape), 0, 255)
+            return Image.fromarray(a.astype(np.uint8), "L")
+        buf = io.BytesIO()
+        im.convert("L").save(buf, format="JPEG", quality=random.randint(25, 65))
+        buf.seek(0)
+        return Image.open(buf).convert("L")
+
 class GlyphDS(Dataset):
     def __init__(
         self,
@@ -603,6 +659,11 @@ class GlyphDS(Dataset):
         pool: TargetPool | None = None,
         stroke_jitter: float = 0.0,
         with_bbox: bool = False,
+        scale_lo: float = 0.92,
+        scale_hi: float = 1.08,
+        gs_normalize: bool = False,
+        blur_hi: float = 1.2,
+        book_aug: bool = False,
     ):
         self.rows = rows
         # One or more image roots.  The second root exists because the style-
@@ -624,14 +685,20 @@ class GlyphDS(Dataset):
         # experiment it changes the input rather than the sampling frequency.
         self.stroke_jitter = stroke_jitter if train else 0.0
         self.with_bbox = with_bbox
+        self.size = size
+        self.gs_normalize = gs_normalize
+        self.blur_hi = blur_hi
+        self.book_aug = book_aug
         if train:
             self.tf = transforms.Compose(
                 [
-                    transforms.RandomAffine(degrees=6, translate=(0.05, 0.05), scale=(0.92, 1.08)),
+                    transforms.RandomAffine(degrees=6, translate=(0.05, 0.05),
+                                            scale=(scale_lo, scale_hi)),
                     transforms.RandomPerspective(distortion_scale=0.06, p=0.3),
-                    transforms.GaussianBlur(3, sigma=(0.1, 1.2)),
+                    transforms.GaussianBlur(3, sigma=(0.1, blur_hi)),
                     transforms.RandomAdjustSharpness(2.0, p=0.3),
                     transforms.RandomAutocontrast(p=0.3),
+                    *([BookAug()] if book_aug else []),
                     transforms.Resize((size, size)),
                     transforms.ToTensor(),
                     transforms.Normalize(mean=[0.5], std=[0.5]),
@@ -663,7 +730,11 @@ class GlyphDS(Dataset):
         if crop:
             img = crop_operand(img, crop[0], crop[1])
         ids = self.tok.encode(e["ids"], max_len=self.max_len)
-        x = self.tf(img)
+        if self.gs_normalize:
+            arr = np.asarray(gs_normalize_image(img, self.size), dtype=np.float32)
+            x = torch.from_numpy(arr / 127.5 - 1.0)[None]
+        else:
+            x = self.tf(img)
         if self.stroke_jitter > 0.0 and random.random() < self.stroke_jitter:
             x = jitter_stroke_weight(x)
         item = {"image": x, "tokens": torch.tensor(ids, dtype=torch.long), "index": i,
@@ -1417,6 +1488,24 @@ def main() -> None:
                          "measured gap is image variation, not character novelty (fit 0.9950 "
                          "vs in-domain 0.9400 vs Ext J 0.9250 at 192 px), and stroke weight is "
                          "what separates the style families most visibly")
+    ap.add_argument("--scale-lo", type=float, default=0.92,
+                    help="lower bound of RandomAffine scale augmentation")
+    ap.add_argument("--scale-hi", type=float, default=1.08,
+                    help="upper bound of RandomAffine scale augmentation")
+    ap.add_argument("--enc-pplcnet", action="store_true",
+                    help="use the PPLCNetV4 (PaddleOCR rec_lcnetv4) encoder at 128px")
+    ap.add_argument("--pplcnet-init", default="",
+                    help="with --enc-pplcnet: load the backbone/proj/pos/norm weights "
+                         "from a GlyphStudio IDS checkpoint (no WS2024 data)")
+    ap.add_argument("--gs-normalize", action="store_true",
+                    help="use GlyphStudio's crop-to-ink + 6%% pad normalization (needed for --enc-pplcnet)")
+    ap.add_argument("--book-aug", action="store_true",
+                    help="woodblock/scan degradations (ink bleed, erosion, low-res, noise, JPEG)")
+    ap.add_argument("--blur-hi", type=float, default=1.2,
+                    help="upper sigma of the training Gaussian blur (raise for blurry inputs)")
+    ap.add_argument("--embed-scale", type=float, default=1.0,
+                    help="multiply token embeddings by this before the decoder "
+                         "(GS uses sqrt(dim)=16; our from-scratch models use 1)")
     ap.add_argument("--crop-aug", type=float, default=0.0,
                     help="probability that a training row also contributes a component-crop row, "
                          "supervised by that component's own IDS. Targets the measured error class: "
@@ -1640,7 +1729,10 @@ def main() -> None:
     # evaluation datasets keep the unexpanded rows: they must score whole glyphs.
     train_fit_rows = expand_crop_rows(train_rows, tok, args.max_seq_len, args.crop_aug)
     train_ds = GlyphDS(train_fit_rows, img_dirs, tok, args.image_size, args.max_seq_len, True,
-                       stroke_jitter=args.stroke_jitter, with_bbox=args.bbox)
+                       stroke_jitter=args.stroke_jitter, with_bbox=args.bbox,
+                       scale_lo=args.scale_lo, scale_hi=args.scale_hi,
+                       gs_normalize=args.gs_normalize, blur_hi=args.blur_hi,
+                       book_aug=args.book_aug)
     va_ds = GlyphDS(
         val_rows[: args.eval_samples], img_dirs, tok, args.image_size, args.max_seq_len, False
     )
@@ -1737,9 +1829,19 @@ def main() -> None:
         enc_pos=args.enc_pos,
         enc_vit=args.enc_vit,
         enc_vit_name=args.enc_vit_model,
+        enc_pplcnet=args.enc_pplcnet,
+        embed_scale=args.embed_scale,
     ).to(device)
     model.uses_bbox = bool(args.bbox)
     model.decoder.bbox_mode = args.bbox_mode
+    if args.enc_pplcnet and args.pplcnet_init:
+        gs = torch.load(args.pplcnet_init, map_location="cpu", weights_only=False)
+        sd = gs["model"]
+        enc_sd = {k: v for k, v in sd.items()
+                  if k.split(".")[0] in ("backbone", "proj", "row_pos", "col_pos", "visual_norm")}
+        missing, unexpected = model.encoder.load_state_dict(enc_sd, strict=False)
+        print(f"pplcnet init: loaded {len(enc_sd)} tensors; missing {len(missing)} "
+              f"unexpected {len(unexpected)}", flush=True)
     # Record the resolved architecture so a checkpoint always rebuilds as itself.
     args.enc_depths = list(model.enc_depths)
     _grid = model.encoder.out_grid
