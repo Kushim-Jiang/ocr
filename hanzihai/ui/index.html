@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>汉字海 · IDS 工作台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23a3392e'/%3E%3Ctext x='32' y='46' font-size='40' text-anchor='middle' fill='%23fff8ea' font-family='serif'%3E海%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="seal" aria-hidden="true">海</div>
+    <div class="brand-text">
+      <h1>汉字海 <span>IDS 工作台</span></h1>
+      <p id="brand-sub">10 万条字头 · 单字标注为主 · GHZH 总表辅助</p>
+    </div>
+  </div>
+  <div class="modelbar" id="modelbar" aria-live="polite"></div>
+  <div class="top-actions">
+    <a class="btn ghost" href="/tnp">T/N/P 候选</a>
+    <button class="btn ghost" id="goto-btn" type="button">goto 准备 <b id="goto-count">0</b></button>
+    <button class="btn ghost" id="export" type="button" title="默认只导出单字标注；总表可用 /api/export.tsv?source=ghzh">导出单字 TSV</button>
+    <button class="btn ghost icon" id="help" type="button" title="使用说明">?</button>
+  </div>
+</header>
+
+<main>
+  <section class="toolbar">
+    <label class="search">
+      <span class="search-icon">⌕</span>
+      <input id="q" type="search" placeholder="搜条目号、ZIID、Unicode、部首…" autocomplete="off" spellcheck="false">
+      <kbd>Enter</kbd>
+    </label>
+    <div class="filters" id="filters">
+      <button type="button" data-filter="all">全部</button>
+      <button type="button" data-filter="todo" class="on">未标注</button>
+      <button type="button" data-filter="annotated">单字已标</button>
+      <button type="button" data-filter="ghzh">有总表</button>
+      <button type="button" data-filter="uncoded">无码位</button>
+      <button type="button" data-filter="coded">有码位</button>
+    </div>
+    <div class="jump">
+      <input id="jump" type="text" placeholder="跳到 条目 / ZIID / U+…" autocomplete="off" spellcheck="false">
+      <button class="btn dark" id="jump-btn" type="button">前往</button>
+      <button class="btn ghost" id="first-todo" type="button" title="切到未标注，并从第一个未标开始">第一个未标</button>
+      <button class="btn ghost" id="batch-btn" type="button" title="切换一次看 1 条 / 5 条">一次 1 条</button>
+    </div>
+  </section>
+
+  <section class="statusline">
+    <div class="progress-wrap">
+      <div class="progress"><i id="bar"></i></div>
+      <span id="progress-text">已标注 0 / 0</span>
+    </div>
+    <div class="mini-stats" id="mini-stats"></div>
+  </section>
+
+  <div class="resultbar">
+    <div id="result-text">载入中…</div>
+    <div class="legend"><i class="dot ours"></i>咱的模型 <i class="dot gs"></i>GlyphStudio <span class="hint">当前只显示一个字</span></div>
+  </div>
+
+  <div id="banner" class="banner" hidden></div>
+  <div id="focus" class="focus" aria-live="polite"></div>
+  <div id="empty" class="empty" hidden></div>
+
+  <nav class="pager" id="pager" hidden>
+    <button class="btn ghost" id="prev" type="button">← 上一条</button>
+    <span id="page-text"></span>
+    <label class="page-jump">筛选内第 <input id="page-input" type="number" min="1"> 条</label>
+    <button class="btn ghost" id="next" type="button">下一条 →</button>
+    <span id="page-info" class="page-info"></span>
+  </nav>
+</main>
+
+<!-- 旧版网格详情抽屉不再使用；保留空节点避免旧缓存脚本报错。 -->
+<div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-label="条目详情"><div id="drawer-inner"></div></aside>
+
+<div class="modal" id="goto-modal" hidden>
+  <div class="modal-card" role="dialog" aria-label="goto 预览">
+    <button class="drawer-close" id="goto-close" type="button" aria-label="关闭">×</button>
+    <div class="drawer-kicker">YEDICT-DATA · GOTO PLAN</div>
+    <h2>goto 准备</h2>
+    <p class="modal-sub" id="goto-summary">正在读取…</p>
+    <div class="goto-downloads">
+      <a class="btn ghost" id="goto-hz-dl" href="/api/goto/export?kind=hz">下载 goto_hz.ndjson</a>
+      <a class="btn ghost" id="goto-z-dl" href="/api/goto/export?kind=z">下载 goto_z.ndjson</a>
+      <a class="btn ghost" id="goto-extra-dl" href="/api/goto/export?kind=extra">下载 goto_extra.ndjson</a>
+    </div>
+    <div id="goto-body" class="goto-body"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<div class="help-pop" id="help-pop" hidden>
+  <h3>怎么用</h3>
+  <p>主页一次只显示当前这一个字。两个字模型各给 5 个 IDS 候选；点候选填入，回车保存，保存后可自动跳到下一条。</p>
+  <p><b>ZIID</b> 是书内条目号编成的字海编号：ZI0000 是第 1 条，ZJ9021 是第 102434 条。</p>
+  <p>标注落在本地 <code>hanzihai/data/annotations.ndjson</code>，可导出 TSV。不会改数据仓库。</p>
+  <p>保存后自动转 lv1/lv2，匹配 U/W，并准备 <code>Z页位 → ZI/ZJ → U/W</code> 两级 goto；结果在 <code>hanzihai/data/goto/</code>，确认后才入库。</p>
+  <p>「第一个未标」会切回「未标注」筛选并从第一条开始。</p>
+  <p class="keys"><kbd>Enter</kbd> 保存 · <kbd>Esc</kbd> 关闭 · <kbd>←</kbd><kbd>→</kbd> 上/下一条</p>
+</div>
+<script src="/ui/app.js"></script>
+</body>
+</html>

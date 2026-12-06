@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>T/N/P → 汉字海 · 候选复核</title>
+  <link rel="stylesheet" href="/ui/tnp.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">T/N/P</span>
+      <div>
+        <h1>T/N/P → 汉字海 候选复核</h1>
+        <p id="sub">按 IDS 精确匹配出来的同字候选；确认后才写 goto。</p>
+      </div>
+    </div>
+    <div class="filters" id="filters">
+      <button data-filter="recommended" class="on">推荐 49</button>
+      <button data-filter="single">单字标注</button>
+      <button data-filter="pending">未审</button>
+      <button data-filter="approved">已通过</button>
+      <button data-filter="rejected">已拒绝</button>
+      <button data-filter="all">全部</button>
+    </div>
+    <div class="stats">
+      <a href="/" class="back">← 回工作台</a>
+      <span id="progress">—</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card" id="card">
+      <div class="side source">
+        <div class="side-head">
+          <span class="tag" id="s-group">T</span>
+          <b id="s-id">—</b>
+          <span class="conf" id="s-conf"></span>
+        </div>
+        <div class="glyph-wrap">
+          <img id="s-img" alt="" loading="eager">
+          <span class="glyph-char" id="s-char"></span>
+        </div>
+        <div class="ids" id="s-ids">—</div>
+        <div class="meta" id="s-meta"></div>
+      </div>
+
+      <div class="arrow">
+        <span>IDS 相同</span>
+        <b>→</b>
+        <button class="swap" id="flip" type="button">换边</button>
+      </div>
+
+      <div class="side target">
+        <div class="side-head">
+          <span class="tag hz">ZI</span>
+          <b id="t-id">—</b>
+          <span class="conf" id="t-conf"></span>
+        </div>
+        <div class="glyph-wrap">
+          <img id="t-img" alt="" loading="eager">
+          <span class="glyph-char" id="t-char"></span>
+        </div>
+        <div class="ids" id="t-ids">—</div>
+        <div class="meta" id="t-meta"></div>
+      </div>
+    </section>
+
+    <section class="notes">
+      <div id="old" class="note warn" hidden></div>
+      <div id="target" class="note" hidden></div>
+      <div id="decision" class="note" hidden></div>
+    </section>
+
+    <section class="actions">
+      <button class="btn ghost" id="prev" type="button">← 上一个</button>
+      <button class="btn reject" id="reject" type="button">拒绝 <kbd>R</kbd></button>
+      <button class="btn skip" id="skip" type="button">跳过 <kbd>S</kbd></button>
+      <button class="btn approve" id="approve" type="button">通过 <kbd>A</kbd></button>
+      <button class="btn ghost" id="next" type="button">下一个 →</button>
+    </section>
+    <p class="hint" id="hint">A 通过 · R 拒绝 · S 跳过 · ←/→ 切换 · 只记录决定，不立即写 redirect。</p>
+  </main>
+  <script src="/ui/tnp.js"></script>
+</body>
+</html>
