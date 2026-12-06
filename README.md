@@ -252,16 +252,31 @@ equivalence table used for every external comparison (`tools/eval_vs.py`, beam 4
 | **this repo, `vitnest2_best`** | **0.9344** | **0.8883** | yes |
 | GlyphStudio 0.1.0, IDS branch | 0.9646 | 0.7432 | unknown (third party; no training list in the package) |
 | GlyphStudio 0.1.0, unicode head | 0.9982 | 0.9734 | no (closed 101,997-way classifier) |
-| han2ids v0.5 | 0.7753 | 0.6218 | yes |
+| han2ids v0.5, beam 5 | 0.7862 | 0.6295 | yes |
+| han2ids v0.6, beam 5 | 0.7575 | 0.6057 | yes (historical crops unaudited) |
+
+v0.6 is the current han2ids release. It adds multi-style composed glyphs and historical
+manuscript/stele crops and scores 2.9 points lower on this holdout (its own clean-render track
+also drops, 84.05% to 81.21%), so the table keeps the strongest measured release, v0.5, and uses
+the project's five-beam decoder rather than its faster greedy mode. The difference between the
+two releases, and the decoding gap, is measured row by row in
+[`docs/2026-12-03-han2ids-v06.md`](docs/2026-12-03-han2ids-v06.md).
+
+The `zero-shot` column is about the **output vocabulary**, not training exposure:
+all 4,298 Ext J characters occur in training, which is why a second inventory
+(IRG WS2024, below) exists for unseen characters.
 
 Two things about that table are easy to get wrong. GlyphStudio's IDS branch is an
 **independent system, not a repackaging of these weights**: PPLCNetV4
 (`temp/gs/glyphstudio/vendor/backbone_torch.py`, a port of PaddleOCR's `rec_lcnetv4`)
 plus a 4-layer `nn.TransformerDecoder` and its own 3,459-token vocabulary (3,176 part
-characters, 136 stroke programs, 16 operators, 131 parameterised operators). That
-vocabulary is why its `vs_ids` tops out near 0.7551: it writes one level (lv1) and
-cannot express lv2 or lv0, so 0.7432 is a design ceiling rather than a weak model.
-Whether its training covered these 4,298 characters cannot be read out of the
+characters, 136 stroke programs, 16 operators, 131 parameterised operators). Its output
+is **not** one level: the grammar only counts operand slots, so it writes a recursive
+character-level tree — naming a part when it is in the 3,176-character alphabet and
+decomposing it when it is not. On Ext J that dictionary path is equivalent to the
+stroke-level gold only 75.5% of the time, so 0.7432 is a dialect ceiling rather than a
+weak model; on WS2024 the same move writes depth ≥2 for 43.6% of its answers. Whether
+its training covered these 4,298 characters cannot be read out of the
 package, which is why the column says `unknown` and not `no` — the `vs_char` gap
 (0.9344 vs 0.9646) therefore has no established cause.
 
@@ -322,7 +337,69 @@ characters it has seen:
 | Question | Tool |
 | -------- | ---- |
 | Can it describe a glyph that is **not a character**? | [`tools/open_vocab_probe.py`](tools/open_vocab_probe.py) — runs both systems on counterfactual compositions and scores the descriptions |
-| Is the checkpoint's accuracy coming from its training exposure? | filter by `is_extj` in [`tools/train_gen.py`](tools/train_gen.py); the holdout characters never enter training, and `--mix-labels` rows are filtered the same way |
+| Is the checkpoint's accuracy coming from its training exposure? | filter by `is_extj` in [`tools/train_gen.py`](tools/train_gen.py). Ext J cannot answer this: all 4,298 of its characters are in `labels_c150.jsonl`, the training file. Use IRG WS2024 below. |
+
+### A zero-shot inventory: IRG WS2024
+
+Every Ext J character also occurs in training (4,298/4,298), so that holdout
+measures component recall and arrangement, not a new character. IRG WS2024 is
+the opposite inventory: 4,674 characters submitted after this project's training
+data, each with a reviewed IDS and an official glyph.
+
+```bash
+# 4,674 glyphs + labels (reproducible, ~47 MB, not in git)
+.venv\Scripts\python.exe -m tools.ws2024 build --out data_ws2024
+.venv\Scripts\python.exe -m tools.ws2024 eval --ckpt temp/gen/compactR_best.pt --n 0
+# compactR_best 0.9178; 3-checkpoint ensemble 0.9213 (any@4 0.9572)
+# recursive-label single checkpoint 0.9240 (any@4 0.9598, 2026-11-21)
+# structure-tuned single checkpoint 0.9341 (any@4 0.9647, 2026-11-21)
+# structure + 3-scale TTA 0.9365 (any@4 0.9651, 2026-11-21)
+# structure + 3-scale TTA + len-alpha 2.5: 0.9392 (any@4 0.9630, 2026-11-21)
+# structure + zoom-out TTA + len-alpha 2.5: 0.9407 (any@4 0.9621, 2026-11-21)
+# vitnest2_best (stroke output):          vs_ids 0.8126, any@4 0.8813
+
+# one checkpoint, both dialects: force the first decoder token
+.venv\Scripts\python.exe -m tools.ws2024 eval --ckpt temp/gen/dual2_best.pt \
+    --n 0 --start-token "①"     # 0.9108 ; "⓪" gives Ext J 0.843
+```
+
+Character, label and typeface are all unseen, and the training data never contains
+WS2024: the characters, reviewed labels, outlines and images are used for
+evaluation only (checked per training file in the report). The gold is the zi.tools
+WS2024 table, which is written in this project's resolved-IDS dialect (the
+submission text is character-level and scores 4/23 on a probe where the reviewed
+table scores 16/23 with identical predictions), and equivalence is variant-free
+because that gold states no variants. Method, the two ruler defects found on
+2026-11-19 (a blank visual comparator and a dictionary that rejected the model's
+own training labels), the compact-label recipe, the synthetic shallow-composition
+pass and the cross-system table:
+[`docs/2026-11-19-ws2024-zero-shot.md`](docs/2026-11-19-ws2024-zero-shot.md).
+
+The cross-system numbers flip between inventories, and that is the finding rather
+than a bug: GlyphStudio's IDS branch scores 0.9591 here against our 0.9213
+(0.8126 for the stroke-output checkpoint), because this gold is character-level,
+while on Ext J's stroke-level gold it is 0.7432 against our 0.8883. The checkpoints
+are output modes: the compact one's Ext J `vs_char` is 0.9367 (stroke model
+0.9344), so the reader did not regress — the writing level changed. `dual2_best`
+is the same idea in one artifact (a forced `①`/`⓪` first token): 0.9108 here and
+0.8433 Ext J `vs_ids` in stroke mode. Neither column alone ranks the systems.
+
+The gap is not one number: on 2026-11-21 the 4,674 rows were split by whether every
+gold leaf is in our 4,014-character compact alphabet. On the 3,613 rows where it is,
+the initial ensemble scores 0.9574 against GlyphStudio's 0.9712 (1.07 of the 3.78-point
+gap); on the 1,061 rows where some part is outside it, 0.7983 against 0.9180 (2.72
+points). GlyphStudio writes recursive character-level trees (43.6% of its answers are
+depth ≥2), while our compact labels only named a part or spliced its **stroke** label.
+Teaching the labels the missing recursive step (`tools/build_recursive.py`) lifts a
+single model to 0.9240; a recursive rare-composition pass and a 3-ary/surround
+structure curriculum (`compactStruct`) reach 0.9341, and zoom-out TTA plus
+length normalisation takes it to **0.9407** full-set (OOV 0.8737, any@4 0.9621),
+still 1.8 behind. A non-character
+composition probe shows what the WS2024 number hides: GlyphStudio describes 0.7167
+of character-level compositions and **0.000 of surround (`⿸`/`⿺`) compositions**,
+while `compactStruct` reaches 0.9733 (0.882/0.900 on the same surround rows). Full
+decomposition, examples and the structure probe:
+[`docs/2026-11-21-glyphstudio-ws2024-gap.md`](docs/2026-11-21-glyphstudio-ws2024-gap.md).
 
 ### Two data sources that are not the code charts
 
@@ -370,6 +447,9 @@ ocr/
 │   ├── gen_font_glyphs.py    # style-diversity corpus from real typefaces
 │   ├── gen_compose.py        # counterfactual arrangements (not characters)
 │   ├── font_audit.py         # per-font weight audit before mixing
+│   ├── ws2024.py             # zero-shot inventory: IRG WS2024 build + eval
+│   ├── ws2024_systems.py     # the same rows through every external system
+│   ├── build_compact.py      # character-level labels + resized vocabulary
 │   ├── tta_eval.py           # multi-view decoding / selector ceiling
 │   └── structure_readout.py  # counterfactual arrangement test
 ├── ids2img/              # IDS → image

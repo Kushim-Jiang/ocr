@@ -182,7 +182,10 @@ GlyphStudio
 0.1.0\footnote{Third-party package; the distributed archive contains the two checkpoints
 and inference code, but its training list is not included.}, a third-party package that
 writes one-level decompositions, and han2ids
-v0.5\footnote{\url{https://github.com/mkpoli/han2ids}}, a public character-level model. We use
+v0.5\footnote{\url{https://github.com/mkpoli/han2ids}. Version~0.6, the current
+release, adds historical manuscript crops but scores lower on this holdout
+(0.7575 \vschar{}, 0.6057 \vsids{}); we therefore report the strongest measured
+release, decoded with a five-beam search.}, a public character-level model. We use
 both implementations as external systems in our comparison.
 
 Synthetic text has long supplied the volume that scene-text recognizers need
@@ -431,7 +434,7 @@ System & \vschar & \vsids & Exposure \\
 This paper & \textbf{0.9344} & \textbf{0.8883} & none (verified) \\
 External description system & 0.9646 & 0.7432 & unknown \\
 \quad same package, closed-inventory head & 0.9982 & 0.9734 & in inventory \\
-Prior open-vocabulary system & 0.7753 & 0.6218 & none (verified) \\
+Prior open-vocabulary system & 0.7862 & 0.6295 & none (verified) \\
 \midrule
 Ceiling (gold description vs.\ gold label) & 1.0000 & 0.9753 & -- \\
 \bottomrule
@@ -449,7 +452,7 @@ fine-tune on the 4,405 holdout rows, \vschar{} rises from 0.9344 to 0.9700 and \
 from 0.8883 to 0.9798. That is a diagnostic of fitting, not a generalization result, and
 the +3.56-point character gain is the same order as the 3.0-point gap. Same order is not
 the same cause. Third, against the prior open-vocabulary description system we lead on
-both columns (+15.9 and +26.7 points); that system uses character leaves only and cannot
+both columns (+14.8 and +25.9 points); that system uses character leaves only and cannot
 write a stroke program, which is a different trade-off, not a failure of its model.
 
 The closed-inventory head reaches 0.9982 on characters. Its 101,997-way vocabulary
