@@ -1,0 +1,32 @@
+{
+  "unique_ids": 5000,
+  "images": 13483,
+  "styles": {
+    "song": 5000,
+    "kai": 3483,
+    "book": 5000
+  },
+  "depth": {
+    "0": 4674,
+    "3": 5892,
+    "1": 1937,
+    "2": 980
+  },
+  "depth_style": {
+    "song|0": 1614,
+    "kai|0": 1446,
+    "book|0": 1614,
+    "song|3": 2328,
+    "kai|3": 1236,
+    "book|3": 2328,
+    "song|1": 695,
+    "kai|1": 547,
+    "book|1": 695,
+    "song|2": 363,
+    "kai|2": 254,
+    "book|2": 363
+  },
+  "sha256_labels": "0dd61d89c573be90f9b851d4d8334de54cdb70aa982963a59dcb66a16b6ae366",
+  "generator": "build.py",
+  "seed": 0
+}
