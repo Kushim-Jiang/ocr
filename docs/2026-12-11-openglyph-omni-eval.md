@@ -63,6 +63,20 @@ RTX 4060 Ti 8 GB 以 `bfloat16` 可加载（19.7 s），但未装 `causal_conv1d
 | OpenGlyph-Omni（adapt speller） | 0.29 |
 | OpenGlyph-Omni（raw read_page） | 0.165 |
 
+### 3.3 旧版 OpenGlyph-OCR-IDS：找到了，但本机跑不了
+
+[`OpenGlyph/OpenGlyph-OCR-IDS`](https://huggingface.co/OpenGlyph/OpenGlyph-OCR-IDS) 的
+`requirements.txt` 是 `mlx==0.32.3` / `mlx-vlm==0.3.12`，`model.py` 直接 `import mlx.core`；
+它是 **Apple MLX 单行模型**，没有 PyTorch 权重/代码，Windows/CUDA 不能直接跑。
+
+我试过把它的 `speller.safetensors`（200 个 key，与 Omni speller 同构）直接塞进 Omni 的
+PyTorch 管线，模型能加载，但 200 行 unencoded 只有 **1/200 = 0.005**。原因是 OCR-IDS 的
+speller 绑定它自己的 tokenizer、`ids-tables.json`、part rows 和输出行，不能只换权重；
+这不是 OCR-IDS 的真实成绩，也不能拿它当 baseline。
+
+要忠实地跑 OCR-IDS：需要 macOS/MLX，或把它的 MLX reader/opener/part-reader/speller
+完整移植到 PyTorch。当前环境两者都没有，所以 **OCR-IDS 暂时没有有效数字**。
+
 ## 4. 解释
 
 - 改造输入/输出后，Omni 从 0.165 抬到 **0.29**：说明它的 **speller** 是比整页 reader
