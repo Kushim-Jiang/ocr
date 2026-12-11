@@ -33,6 +33,8 @@ RTX 4060 Ti 8 GB 以 `bfloat16` 可加载（19.7 s），但未装 `causal_conv1d
 
 ## 3. 结果
 
+### 3.1 原始 `read_page`（单字当单行）
+
 | 输入 | 条数 | Omni top-1 |
 | --- | --: | --: |
 | 单字当单行，unencoded | 200 | **0.165**（33/200） |
@@ -41,29 +43,42 @@ RTX 4060 Ti 8 GB 以 `bfloat16` 可加载（19.7 s），但未装 `causal_conv1d
 | 4×4 合成页 | — | 输出错乱，无法逐格评 |
 | 真实字典页 p67 | — | 633 个字全输出 `878`，98.8 s，不可用 |
 
+### 3.2 改造输入/输出：直接走 Omni 的 speller
+
+把单字 crop 先 `encode_page` 成 canonical 图，再对**全图 ROI** 调 `decode_roi(beam_size=3)`，
+输出 `<ids>` / `<gw>` / Unicode 统一解析回本仓库 IDS；`<gw:u2ff0-u4e00-u4e8c>`
+按 hex 还原，`<gw:ebag_*>` 走 `canon.json` 反表。
+
+| 输入 | 条数 | Omni speller |
+| --- | --: | --: |
+| unencoded 单字 | 200 | **0.29**（58/200） |
+| encoded 单字 | 100 | 0.73（73/100） |
+
 同一批 200 unencoded crop：
 
 | 系统 | top-1 |
 | --- | --: |
 | compactStruct | **0.58**（full 0.6017） |
 | GlyphStudio | **0.7840** |
-| OpenGlyph-Omni（单行） | 0.165 |
+| OpenGlyph-Omni（adapt speller） | 0.29 |
+| OpenGlyph-Omni（raw read_page） | 0.165 |
 
 ## 4. 解释
 
-- Omni 在 **Hanzihai 单字/字典页**上严重 OOD：它读的是**成行/整页的正文**，不是字典字头网格；
-  单字被当成一行，模型会按“整行文字”先验输出；真实字典页又被密集排版拖崩。
-- 这不是“Omni 比我们弱”的公平结论；它的原生 benchmark 是 `pro-test` 56.3–59.3% IDS、
-  `Real-6` 5.13% CER（整页/切行），和我们的单字 unencoded 不是同一任务。
-- 旧版 `OpenGlyph-OCR-IDS` **只有 MLX**，Windows/CUDA 无法直接跑；README 明确说它针对
-  现代横排论文长行，不是单字分类器。
+- 改造输入/输出后，Omni 从 0.165 抬到 **0.29**：说明它的 **speller** 是比整页 reader
+  更合适的单字接口；但 0.29 仍远低于我们的 0.58 / GS 0.784。
+- 即使是最接近的模块，Hanzihai 单字仍是它的 OOD：它训练在 **208px 正文 ROI** 上，
+  不是字典字头/书刻单字；`encoded` 0.73 也显著低于我们在单字上的 0.975。
+- 真实字典页和合成页都失败，说明它的版式假设（正文行/页）与 Hanzihai 字头网格不兼容。
+- 这不是“Omni 全面弱”的结论；它的原生 `pro-test`/`Real-6` 整页任务是另一套指标。
+  但在**我们的测试要求（单字 unencoded IDS）**下，改造后的 Omni 仍没有竞争力。
 
 ## 5. 结论
 
-- **不能把 Omni 当作 Hanzihai 单字 IDS 的 drop-in baseline**；0.165 是输入范式不匹配，
-  不是模型能力上限。
-- 若要公平对比，需要**带页面/行上下文、且有逐字 IDS 标签**的语料；Hanzihai 是字典字头，
-  Omni 自己的评测也不是这种版式。
+- **不能把 Omni 当作 Hanzihai 单字 IDS 的 drop-in baseline**；raw 0.165、改造 speller 0.29，
+  但仍远低于 0.58/0.784。这个 0.29 是“最接近的可用接口”，不是模型能力上限。
+- 若要公平对比，需要**真实正文页面/行上下文、且有逐字 IDS 标签**的语料；Hanzihai 是
+  字典字头网格，Omni 的合成页也崩，说明版式是关键变量。
 - 在当前任务（Hanzihai 单字 unencoded）上，**没有证据表明 Omni 超过 compactStruct 或 GS**；
   它的强项是整页正文/拓片 OCR，不是单字结构泛化。
 - 若继续用 Omni，正确做法是：把它当**页面检测+阅读器**，在真实书页上评字级指标，而不是
