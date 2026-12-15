@@ -54,7 +54,7 @@ data_fonts384b/
 *.toc
 *.out
 paper/lncs/
-paper/main.pdf
+paper/*.pdf
 hanzihai/data/
 annotate/data/
 **/__pycache__/

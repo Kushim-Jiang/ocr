@@ -1,0 +1,830 @@
+% Survey manuscript -- Springer LNCS format.
+%
+% 17 pages maximum, ALL INCLUSIVE (figures and references count).
+% Double blind: no author names, no acknowledgements, third-person self-citation.
+% ASCII-only: the installed fonts draw IDC operators (U+2FF0..) as dashed boxes and
+% CJK needs the xelatex path.  In running text we name the operators in words
+% ("left-right", "above-below") or give code points; no IDS string is typeset.
+%
+% Build:  latexmk -pdf main.tex      (or  powershell -File build.ps1)
+
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue]{hyperref}
+\usepackage{float}
+
+\setlength{\emergencystretch}{2em}
+\clubpenalty=10000
+\widowpenalty=10000
+\raggedbottom
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{2pt}
+\renewenvironment{quote}
+  {\begin{list}{}{\leftmargin=1.2em \rightmargin=0pt \topsep=2pt \partopsep=0pt
+     \parsep=0pt \itemsep=0pt}\item\relax}
+  {\end{list}}
+
+\newcommand{\vschar}{\texttt{vs\_char}}
+\newcommand{\vsids}{\texttt{vs\_ids}}
+\newcommand{\ids}{\textsc{ids}}
+\newcommand{\idc}{\textsc{idc}}
+
+\begin{document}
+
+\title{Reading Glyphs as Descriptions:\\A Survey of Image-to-IDS for Chinese Characters}
+\titlerunning{Image-to-IDS: A Survey}
+
+\author{Anonymous submission}
+\authorrunning{Anonymous submission}
+\institute{Paper ID \texttt{***} -- double-blind review}
+
+\maketitle
+
+\begin{abstract}
+Chinese characters are usually recognized by classifying an image over a fixed inventory,
+which by construction cannot return a character the inventory does not contain. An
+alternative is to read the glyph as an ideographic description sequence (\ids{}): a string
+of structure operators and terminal components that describes a shape, including shapes no
+code point names. The idea is old, but the literature around it is fragmented: annotation
+tools, faked-character detectors, rendering rewards, one-level decomposition products and
+open-vocabulary generators are all called ``image-to-\ids{}'', yet they emit different
+languages and are evaluated with different rulers. This survey separates five tasks that
+the term conflates, describes the \ids{} dialects in use, inventories the label and image
+resources, and organizes the methods into classification, decomposition-tree prediction,
+direct generation, and \ids{}-as-auxiliary-signal. Our central observation is that the
+output language, not the encoder, sets the accuracy ceiling: on a stroke-level holdout, a
+character-level writer is capped at 0.7551 before it reads anything. We therefore propose a
+six-check evaluation protocol---coverage, exposure, two accuracy columns, arrangement
+readout, open-vocabulary probe, and cost---and apply it to the systems we could run. The
+exercise explains why published rankings reverse between benchmarks, and it identifies the
+open problems that a shared benchmark would have to solve.
+\end{abstract}
+
+\begin{keywords}
+Ideographic description sequences \and Chinese character recognition \and
+Open vocabulary \and Glyph structure \and Evaluation protocol
+\end{keywords}
+
+\section{Introduction}
+\label{sec:intro}
+
+Optical character recognition is usually a classifier over a fixed inventory of characters.
+It works for everyday text but fails where the need is greatest: a photograph of a rare
+character, a manuscript copied into modern clerical shapes, a dictionary entry for a
+character that has a code point but no training image, or a newly submitted character that
+has no code point at all. If the character is outside the inventory, the recognizer returns
+the nearest character it knows, or nothing; the digitized text silently replaces it with a
+different, more common character. Both outcomes are wrong: the first returns a character
+that was not written, the second returns nothing, and either way the digitized text is
+corrupted where fidelity matters most---rare characters, names, and historical documents.
+
+An ideographic description sequence (\ids{}) offers a different contract. Instead of naming
+a character, the model describes the shape: a left-right arrangement of two components, an
+above-below arrangement whose upper part is itself a left-right arrangement, and so on. The
+alphabet is small and closed---sixteen structure operators and a set of terminal
+elements---while the set of describable shapes is open. The Unicode Standard has reserved a
+block for these operators since version~3.0; glyph databases and lookup tools use them to
+describe and search characters, and the label sets used here are collections of such
+sequences.
+
+The contract is attractive, and several communities have adopted it, but they have adopted
+different versions of it. A model that writes dictionary decompositions, a model that writes
+stroke chains, and a model that writes a character's name are not three answers to one
+question; they are answers to three questions. The literature rarely says which question it
+is answering. ``Image-to-\ids{}'' in a title may mean automatic annotation of a character
+database \cite{lin2025description}, detection of faked characters in a handwritten line
+\cite{li2026dtrnet}, a structural reward for a text-to-image model \cite{xie2026idspec}, a
+one-level decomposition product, or an open-vocabulary recognizer. Only the last is the task
+this survey is about, and even there the output languages differ.
+
+The consequence is methodological rather than rhetorical. On the 4,298-character
+Unicode~17 Extension~J inventory, a character-level writer is capped at 0.7551 by its own
+language, before any recognition error: 75.5\% of the reference labels are reachable by
+dictionary paths that name characters, and the rest need stroke-level terminals. Two public
+systems that look comparable therefore differ by 22 points on one benchmark and reverse on
+another, without either model changing. A leaderboard over such numbers measures the dialect
+of the reference labels as much as the ability of the reader.
+
+The survey covers single-glyph image-to-\ids{}. Adjacent lines---\ids{}-guided OCR,
+radical-tree classification, and \ids{}-to-image generation---appear only where they clarify
+the boundary; for recognition benchmarks of the first, the reader should consult the OCR
+surveys \cite{kim2024review,zhang2021survey}.
+
+\paragraph{Scope and search.}
+The field is new enough that this survey can be exhaustive rather than selective. The first
+direct system appeared in 2025, the public implementations appeared in November--December
+2026, and a search of OpenAlex (16 query families, 1,083 unique records), arXiv, Semantic
+Scholar, GitHub code search and the reference lists of the surveys we cite (November 2026)
+leaves six external systems and three adjacent task families. We therefore introduce every system we
+found (\S\ref{sec:landscape}), quote the three papers at length (\S\ref{sec:papers}), and
+take apart the three runnable implementations at the level of their vocabularies and
+decoders (\S\ref{sec:systems}). Vendor statements are marked as statements, not
+measurements.
+
+This survey makes five contributions.
+\begin{enumerate}
+\item It separates five tasks that share the phrase ``image-to-\ids{}'' and states, for
+each, what the output is and what the evaluation measures (\S\ref{sec:landscape}).
+\item It gives a formal account of the \ids{} dialects in use---Unicode, BabelStone, CHISE,
+and zi.tools---and derives the dialect ceiling of a character-level writer
+(\S\ref{sec:language}).
+\item It inventories the label and image resources and measures their coverage on an
+unseen-character holdout; the coverage of a claimed scope can differ by more than an order
+of magnitude (\S\ref{sec:data}).
+\item It reads the three research papers against their own abstracts, and the three runnable
+systems against their released vocabularies, separating what each establishes from what it
+does not (\S\ref{sec:papers}, \S\ref{sec:systems}).
+\item It proposes and applies a six-check evaluation protocol to every system that can be
+run, and shows how the protocol explains the ranking reversals; the system built for this
+study is included as one measured entry, not as a claim of superiority
+(\S\ref{sec:evaluation}).
+\end{enumerate}
+
+\section{IDS as an Output Language}
+\label{sec:language}
+
+\paragraph{Grammar.}
+An \ids{} is a prefix expression. A structure operator has a fixed arity---left-right and
+above-below take two operands, left-middle-right and above-middle-below take three, and the
+surrounding operators take two---and the string is a preorder traversal of the tree. Valid
+strings are those for which a stack of open operand slots empties exactly at the end. This
+grammar is small enough to encode as a mask in a decoder, which every direct-generation
+system we surveyed does; constrained decoding is the general technique \cite{post2018constrained}.
+
+\paragraph{Parsing and conversion.}
+Parsing is deterministic: scan left to right, push an operator's arity, fill one slot per
+terminal, accept when the stack empties. Producing a string in a target dialect is not. A
+converter must decide whether a character leaf is kept or expanded through its dictionary
+path, which of several equivalent radicals is canonical, how to render a parameter that
+encodes proportions, and what to do with terminals the target cannot express. The converters
+that ship with the current systems decide differently, so a converted string is not, in
+general, the string the other dialect would have produced.
+
+\paragraph{Unencoded terminals.}
+Three notations recur for parts that no code point names: a numbered reference in braces
+(BabelStone), a CHISE entity, and a stroke chain between marks (zi.tools). The first two
+point into an external database and cannot be resolved without it; the third is
+self-contained, which is what makes a stroke-level writer reproducible from the string
+alone. A benchmark that mixes the three is comparing the availability of databases as well
+as models.
+
+\paragraph{Terminals and levels.}
+The terminal elements are where the dialects part company. At the \emph{stroke} level, a
+terminal is a stroke or an unencoded stroke chain, written between marks (for example
+\texttt{\#(...)} in the zi.tools convention). At the \emph{component} level, a terminal is a
+character chosen from an alphabet of parts. A recursive description reaches primitive
+strokes; a one-level description stops at components. Most published systems are
+character-level and one-level; the label sets are usually stroke-level and recursive.
+Table~\ref{tab:dialects} summarizes the four conventions we encountered.
+
+\begin{table}[H]
+\centering
+\setlength{\tabcolsep}{4pt}
+\caption{Output dialects encountered in the literature. The same glyph can be described by
+all four, and no two strings are equal.}
+\label{tab:dialects}
+\small
+\begin{tabular}{@{}l l l l@{}}
+\toprule
+Dialect & Terminal unit & Recursion & Unencoded parts \\
+\midrule
+Unicode \ids{} & character or radical & arbitrary & none \\
+BabelStone & character & arbitrary & numbered references \\
+CHISE & character & arbitrary & CHISE entities \\
+zi.tools / yi-bai & character or stroke chain & arbitrary & stroke chains \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Equivalence and the dialect ceiling.}
+Two strings are equivalent if they describe the same tree up to the rules that a normal
+form accepts: associativity of same-axis operators, variant forms of leaves, and the
+expansion of a character leaf through its dictionary decomposition. Exact string equality is
+therefore the wrong metric for a cross-dialect comparison; with a deterministic normal form
+that expands character leaves through a rule table, 97.53\% of the labels in our holdout
+have an equivalent character-level description, and 75.51\% have one that uses only the
+first-level dictionary path.
+
+The last number is a ceiling, not an accuracy. If a model can only emit character leaves,
+then the best it can do on this holdout is 0.7551 \vsids{}, even with perfect recognition.
+Formally, let $L$ be the set of strings a system can emit and $N$ the number of test rows;
+the dialect ceiling is $|\{i:\exists s\in L,\ s\equiv \text{label}_i\}|/N$. It depends only
+on the output language and the labels, never on the model. A stroke-level writer has no such
+ceiling: its alphabet can, in principle, reproduce every label. The gap between the two is
+the single largest effect we measured, larger than the difference between the best and the
+worst encoder.
+
+The multiplication is visible in the measurements. A system that reads 96.46\% of the
+glyphs correctly but writes dictionary paths has an expected \vsids{} of
+$0.9646 \times 0.7551 = 0.728$; one such system measures 0.7432, slightly above the
+prediction because it sometimes writes an equivalent form that is not the first dictionary
+path. A system that reads 86.58\% has an expected 0.654 and measures 0.6708. The residual
+above the prediction is the only part of \vsids{} that is recognition; the rest is the
+dialect. This is why we report the ceiling next to the column rather than a single number.
+
+\section{Data and Benchmarks}
+\label{sec:data}
+
+\paragraph{Label sources.}
+BabelStone's \ids{} collection is the most widely used: 97,680 Han records, of which 95,927
+carry a usable first decomposition.\footnote{BabelStone \ids{}:
+\url{https://www.babelstone.co.uk/Unicode/IDS.html}.} CHISE maintains a larger, linked
+database with its own identifiers and entities.\footnote{CHISE \ids{} database:
+\url{https://www.chise.org/ids/}.} The zi.tools project (and its yi-bai/ids distribution)
+supplies first-level decompositions with stroke chains, which is the dialect that a
+rendering pipeline can consume.\footnote{zi.tools: \url{https://zi.tools/}; yi-bai/ids:
+\url{https://github.com/yi-bai/ids}.}
+GlyphWiki supplies collaborative glyph data and part dictionaries
+\cite{kamichi2012glyphwiki}. The Unicode Standard itself defines the operators and the code
+points.\footnote{The Unicode Standard, version 17.0:
+\url{https://www.unicode.org/versions/Unicode17.0.0/}.}
+
+\paragraph{Image sources.}
+Three kinds of images recur. \emph{Rendered} corpora draw each character from a set of
+typefaces---Noto Serif CJK, IPAmj Mincho and Jigmo are the common choices---and pair the
+render with the label. \emph{Code charts} provide one image per code point, usually in a
+handful of regional styles; they are the only source that covers a new block exhaustively.
+\emph{Real} crops come from manuscripts, steles, book scans and handwriting, and are the
+only source that tests the domain shift that motivates the task.
+
+\paragraph{Building a corpus.}
+A rendered corpus is built in four steps: choose a label set, render each character in one
+or more faces at a fixed em box, add shape-only augmentations, and split by character rather
+than by image. The split is what separates a zero-shot claim from an in-inventory one. The
+augmentations matter more than they look. Ink-fitted renders teach a model to read a tight
+crop as well as an em box; compositions of two parts into an arrangement that no font
+contains teach it to describe a shape it has never seen as a whole; scan corruption teaches
+it to survive a degraded image. Synthetic rendering has long supplied volume for scene text
+\cite{gupta2016synthetic,jaderberg2014synthetic}; for CJK the analogous move is composition,
+because a font contains only real characters and never the arrangement of two parts that no
+character uses.
+
+Table~\ref{tab:resources} lists the resources a benchmark would have to assemble.
+
+\begin{table}[H]
+\centering
+\setlength{\tabcolsep}{4pt}
+\caption{Resources for image-to-\ids{}. Sizes are the ones we used or could verify; access
+is what the distributor states.}
+\label{tab:resources}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}l l l l@{}}
+\toprule
+Resource & Kind & Size & Access \\
+\midrule
+BabelStone \ids{} & labels & 97,680 / 95,927 usable & public domain \\
+CHISE & labels + IDs & linked DB & public web \\
+zi.tools / yi-bai & lv1 labels & stroke chains & project terms \\
+Unicode 17 Ext.~J & code points & 4,298 characters & public \\
+IRG WS2024 & submissions & 4,674 rows in our set & public \\
+Noto / IPAmj / Jigmo & renders & 159,516 images & OFL / IPA / CC0 \\
+Historical crops & real images & 11,343 / 555 & research use \\
+Unencoded crops & compositions & 300 test & research use \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Coverage on an unseen inventory.}
+The Extension~J block of Unicode~17 is a useful stress test: 4,298 characters, none of them
+in the Unicode~16 label sets, and all of them described at the stroke level in our holdout.
+Table~\ref{tab:coverage} reports what a given output language can express on those 4,405
+rows. Only 17.3\% of the labels are writable with character leaves alone; only 1.5\% are
+one-level under any operator; a scope restricted to flat two- and three-part arrangements
+covers 1.3\%. A system that advertises the last scope and is evaluated on the whole block is
+not being measured on the same task as one that advertises the first.
+
+\begin{table}[H]
+\centering
+\caption{What each output language can express on the Extension~J holdout (4,405 rows).
+The percentages are properties of the labels, not of any model.}
+\label{tab:coverage}
+\small
+\begin{tabular}{@{}l r l@{}}
+\toprule
+Scope & Rows & Share \\
+\midrule
+Parseable prefix \ids{} tree & 4,405 & 100.0\% \\
+Every leaf a single character & 764 & 17.3\% \\
+Depth $\le 4$ under any operator & 2,773 & 63.0\% \\
+Depth $\le 3$ & 1,313 & 29.8\% \\
+Depth $\le 2$ & 380 & 8.6\% \\
+Strictly one level & 68 & 1.5\% \\
+Flat two/three-part, terminal children & 58 & 1.3\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Exposure and leakage.}
+There is no public image-to-\ids{} benchmark with a fixed train/test split. Systems report
+on their own renders, on code charts, or on internal test sets; some publish the label list,
+few publish the image list, and none publishes a split that another group can reproduce.
+The Extension~J block is the closest thing to a shared unseen set, but even there a system
+can have seen the character as a component of another label, or as a rendering in a font
+that covers the block. An exposure audit must therefore check three inventories
+separately---the label list, the output vocabulary, and the training images---and report
+which of them was actually available.
+\section{The Research Landscape}
+\label{sec:landscape}
+
+The field is young enough that a survey can introduce every system it found. The first
+direct system we could identify appeared in 2025, the public implementations appeared in
+November--December 2026, and the search described in \S\ref{sec:intro} returns six external systems,
+three of which are papers without released artifacts. We therefore do not sample. This
+section maps the families and lists every system; \S\ref{sec:papers} quotes the three
+papers; \S\ref{sec:systems} takes apart the three systems that can be run.
+
+\begin{table}[H]
+\centering
+\caption{Method families by what they output and what their metric measures.}
+\label{tab:families}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l l l l@{}}
+\toprule
+Family & Output & Evaluated by & Main limitation \\
+\midrule
+Classification & character & top-1 accuracy & closed inventory \\
+Tree prediction & radical tree & rendered character & closed radicals \\
+Direct generation & \ids{} string & description equivalence & long answers \\
+Auxiliary signal & char./edit/reward & task metric & no \ids{} output \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Closed-set classification.}
+The dominant paradigm predicts one label from a fixed inventory, from a convolutional
+network to a vision transformer \cite{dosovitskiy2021vit}. It is strong when the inventory
+is known and useless when it is not: a 100k-way head cannot return a character outside its
+classes, and its accuracy on a new block is an in-inventory result even when the block was
+never trained. It also inherits the long tail of character frequency
+\cite{liu2019longtail}, which is exactly where a description system is needed. Surveys of
+the paradigm are available \cite{zhang2021survey,kim2024review}.
+
+\paragraph{Decomposition-tree prediction.}
+A second family predicts a radical tree---radicals plus their two-dimensional
+arrangement---and evaluates by rendering the tree back to a character. RAN and its densely
+connected successor DenseRAN are the canonical examples \cite{wang2018denseran}. The output
+is semantically an \ids{}, but it is never scored as a string, and the radical inventory is
+closed. The family established structure as a first-class output; it has no
+description-level metric.
+
+\paragraph{Direct \ids{} generation.}
+The family this survey is about decodes the \ids{} string itself, usually with a
+transformer encoder--decoder \cite{vaswani2017attention} and a grammar mask that forbids
+ill-formed prefixes. Within it, three design choices matter:
+\emph{(i) the terminal alphabet}---characters, stroke programs, or both;
+\emph{(ii) the recursion depth}---one level or arbitrary;
+\emph{(iii) the dialect}---one fixed convention or a prefix token that selects among
+several. The three runnable systems sit at different points on these axes, and
+\S\ref{sec:systems} compares them at that level.
+
+\paragraph{\ids{} as an auxiliary signal.}
+The largest group uses \ids{} without emitting it as the final answer. \ids{}-guided OCR
+aligns an image with its sequence and then classifies characters, which helps zero-shot
+recognition \cite{yu2023ccrclip}; error-correction systems decode \ids{} to find and repair
+wrong characters \cite{hu2023cdf}; faked-character detection predicts a legal \ids{} for
+each character in a handwritten line \cite{li2026dtrnet}; rendering systems use an \ids{}
+recognizer as a structural reward \cite{xie2026idspec}; font generators condition on an
+\ids{} to synthesize glyphs \cite{chen2024iffont}; and annotation systems generate
+description sequences to populate a database \cite{lin2025description}. \S\ref{sec:papers}
+reads three of them closely.
+
+\begin{table}[H]
+\centering
+\setlength{\tabcolsep}{3pt}
+\caption{Image-to-\ids{} systems and adjacent work. ``Unit'' is the terminal the model
+emits; ``level'' is the recursion depth it can write; ``weights'' says whether the released
+artifact can be run. All systems take a single glyph image except DTRNet (text line) and
+IDSpect (text crop).}
+\label{tab:systems}
+\scriptsize
+\begin{tabular}{@{}l l r r l l@{}}
+\toprule
+System & Output unit & Level & Vocab & Weights & Goal \\
+\midrule
+Lin et al. \cite{lin2025description} & stroke / component & n/a & n/a & no & annotation \\
+DTRNet \cite{li2026dtrnet} & character \ids{} & 1 & 334 & no & faked chars \\
+IDSpect \cite{xie2026idspec} & \ids{} tokens & 10 & n/a & no & rendering reward \\
+GlyphStudio & component & 1 & 3,459 & shipped & product \\
+han2ids & character (+strokes) & 1 & 10,763 & public & open model \\
+ocr\_ids & component & 1 & n/a & code only & product \\
+This survey's system & stroke program & any & 380 & local & research \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{The Three Papers in Their Own Words}
+\label{sec:papers}
+
+The three papers are usually summarized by their task names---annotation, faked-character
+detection, rendering reward---and the summaries make them sound closer to image-to-\ids{}
+than they are. We quote the abstracts instead, because the difference between their tasks
+and ours is carried by their own sentences. Each quote is followed by what it establishes
+and what it does not.
+
+\subsection{Lin et al.: description sequences as annotation}
+
+\begin{quote}\small
+``Although existing automated models are able to generate description sequences from glyph
+images, most of them lack the ability to learn the spatial positions and structural
+relationships of components within a glyph, thus making predictions prone to errors when
+dealing with complex characters.'' \dots{} ``the integration of spatial information within
+the stroke dataset achieves the most favorable performance.''
+\end{quote}
+
+Lin et al. \cite{lin2025description} generate the description sequence that a character
+database would otherwise have to write by hand. The input is a glyph
+image; the output is the sequence; the comparison is between a stroke representation and a
+component representation,
+with spatial information injected into both. The paper establishes two things a survey
+should keep. First, position is the field's acknowledged weakness, stated by a group that is
+not us: automated models ``lack the ability to learn the spatial positions and structural
+relationships of components''. Second, the stroke representation is the one that benefits
+most from spatial information, which is an argument for stroke-level leaves that does not
+come from our own experiments.
+
+What it does not establish is a recognition result. There is no released model, no
+standard split, and no description-level metric in the abstract; the comparison is internal
+to the authors' two datasets. It belongs in the survey because it names the problem, not
+because its numbers can be entered into a table.
+
+\subsection{DTRNet: \ids{} as legality evidence}
+
+\begin{quote}\small
+``In K-12 educational scenarios, handwritten Chinese text recognition should not only
+transcribe student writing, but also detect faked characters.'' \dots{} ``The text branch
+performs line-level transcription and the radical branch predicts legal Ideographic
+Description Sequences (IDS) for lexicon-based faked character judgment.'' \dots{} ``We
+further introduce IDS-Guided Confidence Adjustment (IGCA) to refine text predictions using
+structural evidence during inference.''
+\end{quote}
+
+DTRNet \cite{li2026dtrnet} takes a handwritten text line, not a single glyph. The model has two branches: a text
+branch that transcribes the line, and a radical branch that predicts a legal \ids{} for each
+character, which is then checked against a lexicon to flag characters that do not exist. The
+\ids{} vocabulary is 334 tokens over a 3,020-character lexicon, and the sequence is capped at
+25 tokens per character. The \ids{} is thus evidence for a decision about the line, and the
+paper's metric is character accuracy plus faked-character detection.
+
+What it establishes is that an \ids{} can be a useful structural prior inside a recognizer:
+the radical branch improves the text branch through IGCA, and the predicted sequence is
+interpretable. What it does not establish is a description result. The \ids{} is never
+evaluated as an output, the lexicon is closed, and the reported accuracy is the text
+branch's. Its role in the landscape is the same as the previous paper's: it shows that the
+representation is useful without testing whether a model can produce it well.
+
+\subsection{IDSpect: \ids{} as a rendering reward}
+
+\begin{quote}\small
+``Existing OCR-based reinforcement-learning rewards compare decoded transcripts with target
+strings. Such rewards overlook the compositional nature of Chinese writing: an ideograph
+consists of reusable components arranged through explicit spatial relations, yet OCR
+evaluates it as an atomic character.'' \dots{} ``We employ Ideographic Description Sequences
+(IDS), which comprise spatial operators and character components, and train an expert IDS
+recognizer to transcribe rendered Chinese text into this representation.'' \dots{}
+``Combined with a whole-character semantic reward, IDSpect supplies fine-grained credit with
+component and spatial-relation without changing the image generator or adding
+inference-time cost.''
+\end{quote}
+
+IDSpect \cite{xie2026idspec} is a text-to-image rendering method, not a recognition method. The authors train an \ids{} recognizer
+on rendered text, use it to transcribe the model's output, align the prediction with the
+target sequence at the token level, and turn the alignment into a reward for GRPO
+post-training of an image generator. The recognizer is a means: after training it is
+discarded, and no standalone recognition accuracy is reported. The training set,
+IDSynth-1M, is a million rendered text images with near-uniform character sampling.
+
+What it establishes is that an \ids{} recognizer can supply a supervision signal that a
+whole-character reward cannot: component and spatial-relation errors become visible, and the
+generator improves on structural quality without inference-time cost. What it does not
+establish is how good the recognizer is. The paper's numbers are image-quality scores, and
+the recognizer is never evaluated as a description system. A survey that counted it as an
+image-to-\ids{} result would be counting a reward model as a reader.
+
+\begin{table}[H]
+\centering
+\setlength{\tabcolsep}{4pt}
+\caption{The three papers by task, \ids{} role, and evidence. None reports a
+description-level accuracy, and none can be entered in a leaderboard against the runnable
+systems.}
+\label{tab:papers}
+\small
+\begin{tabular}{@{}l l l l l@{}}
+\toprule
+Paper & Input & \ids{} role & Evaluated by & Artifact \\
+\midrule
+Lin et al. & glyph & output & internal comparison & none \\
+DTRNet & text line & legality evidence & char.\ acc.\ + faked det. & code only \\
+IDSpect & rendered crop & reward & image quality & none \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Read together, the three agree that structure carries information a character label does
+not---position, legality, component credit---and disagree about what to do with it. None
+evaluates the sequence as the answer, which is the gap this survey is about.
+
+\section{Three Runnable Systems, Structurally}
+\label{sec:systems}
+
+Only three artifacts can be run: GlyphStudio\footnote{Third-party package, 2026; no training list.}, han2ids\footnote{\url{https://github.com/mkpoli/han2ids}},
+and the system built for this study.
+They differ at four places: what the encoder sees, what the decoder can emit, what the
+vocabulary contains, and how decoding is constrained. Table~\ref{tab:arch} compares them at
+those places.
+
+\begin{table}[H]
+\centering
+\setlength{\tabcolsep}{3pt}
+\caption{The three runnable systems. ``Output'' is what the decoder can emit, not what the
+training labels contain. GlyphStudio reads 128-pixel inputs, the other two 224.}
+\label{tab:arch}
+\small
+\begin{tabular}{@{}l l l r l l@{}}
+\toprule
+System & Encoder & Decoder & Params & Vocabulary & Output \\
+\midrule
+GlyphStudio & PPLCNetV4 & 4$\times$256 & 19.7M$\times$2 & 3,459 & lv1 chars \\
+han2ids & ViT-S/16 & 4$\times$384 & 39.2M & 10,428--10,763 & chars, 2 dialects \\
+This survey & ViT-S/16 & 3$\times$256 & 25M & 380 & stroke, recursive \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{GlyphStudio: a product one-level decomposer}
+
+GlyphStudio pairs a PPLCNetV4 backbone---a port of PaddleOCR's recognition backbone---with a
+four-layer transformer decoder of width 256, and ships two models that are ensembled and
+decoded with a five-beam search at 128 pixels. Its vocabulary has 3,459 entries: 3,176 part
+characters, 136 stroke programs, 16 operators and \textbf{131 parameterised operators}. The
+parameterised operators are the design detail worth studying. A bare operator says that two
+parts are side by side; a parameterised one says where the dividing line sits, which is
+information that a one-level decomposition otherwise loses. It is the cheapest way we have
+seen to add geometry to the output language without adding a level.
+
+The output is one level: the decoder can name a part when the part is in its 3,176-character
+alphabet and decompose it otherwise, but it never expands a part down to strokes. That is
+what caps it at 0.7551 \vsids{} on a stroke-level holdout. It is also why its character
+accuracy is the highest among the description systems we measured. The training inventory is
+not in the package, so its exposure to a new block can be inferred but not audited.
+
+\subsection{han2ids: character leaves at scale}
+
+han2ids uses a ViT-S/16 encoder at 224 pixels and a four-layer decoder of width 384, with
+39.2 million parameters. Its v0.5 vocabulary is 10,428 character leaves; the v0.8 checkpoint
+adds 32 stroke-chain tokens, 14 parameterised operators and two dialect prefix tokens, among
+other part characters, for 10,763 entries, and conditions the decoder on \texttt{<babel>} or \texttt{<zitools>}. The
+alphabet is three times GlyphStudio's, and the answers are correspondingly short: 2.2 leaves on
+average against GlyphStudio's 2.5 and our 7.5.
+
+The dual-dialect release is the most interesting design move in the field. The same weights
+produce different output languages depending on a prefix token, and the measured difference
+is large: 0.8120 \vschar{} with \texttt{<babel>} against 0.8636 with \texttt{<zitools>} on
+the same images. The stroke tokens are the other half of the move, but they are rarely used:
+on the stroke-level holdout the model emitted one on 2 of 4,405 answers. The alphabet can
+write more than the model chooses to write.
+
+The releases are also a natural experiment in data. v0.6 added historical crops and lost
+2.9 points on clean renders; v0.8 added the dual dialect and gained 7.7 points over v0.5;
+v0.9 added scan robustness and lost 3.3 points against v0.8. The encoder and decoder did not change
+across the three. Every movement is data or output language. The 12-11 release keeps the model
+and rewrites the output layer---one dialect, four normalised component forms, no entity tokens,
+84 stroke-chain tokens instead of 34---and moves nothing: it ties v0.8 on top-1, trails it by
+0.7 points at top-5, and writes a stroke chain on 4 of 4,405 answers instead of 2.
+
+\subsection{This survey's system: stroke leaves and no position}
+
+% ARTIFACT-URL (camera-ready): https://github.com/Kushim-Jiang/ocr
+The system built for this study\footnote{Code, checkpoints and data: an anonymised
+repository; the URL is withheld for blind review and restored in the camera-ready version.}
+is a 25-million-parameter ViT-S/16 encoder with a three-layer
+decoder of width 256, reading 224-pixel images. Its vocabulary is 380 tokens: 16 operators,
+the parameterised forms, a part alphabet, and 40 stroke programs. The stroke programs are the
+design difference. A leaf can be a character, or it can be a chain of strokes with an
+explicit starting point and direction, which means a part that is not a character can still
+be written. On the stroke-level holdout the model produces no unknown leaf, and its output
+language can reproduce 100\% of the labels.
+
+The cost is visible in the same table. Its answers are 7.5 leaves long, three times the
+character-level systems, and its character accuracy is 0.9344, three points below
+GlyphStudio. Its \vsids{} is 0.8883, the highest measured, but that column rewards writing
+the reference's language and the model was trained on it. The honest summary is that it wins
+the column it was built for and loses the other by a small margin.
+
+The structural weakness is position. The encoder is a ViT, but the configuration that
+produced the best checkpoint disables the positional embedding, so the memory is a set of
+patches. On the counterfactual test the model keeps the original structure after the halves
+are exchanged (\emph{keeps} 0.7150), while the two external systems and the position-enabled
+variant do not. It is the clearest example in this survey of a design choice that a
+character-accuracy benchmark cannot see.
+
+\subsection{ocr\_ids and the systems that cannot be run}
+
+ocr\_ids is a public implementation whose stated scope is flat two- and three-part
+arrangements with terminal component children, which covers 1.3\% of the holdout; it is
+included in Table~\ref{tab:systems} for completeness rather than comparison. Lin et al.,
+DTRNet and IDSpect have no released weights, and their numbers live in different metrics
+(\S\ref{sec:papers}). The practical consequence is that the field's comparison set is three
+artifacts, not seven systems. One is a product, one an open research release, and one this study's system.
+\section{Evaluation}
+\label{sec:evaluation}
+
+\paragraph{Why one number is not enough.}
+A single accuracy conflates four different questions: can the model read the glyph, can its
+alphabet express the answer, did it see the character during training, and is the reference
+in its dialect? We propose six checks that separate them.
+
+\emph{C1, coverage.} Report what fraction of the test rows the output language can express
+(Table~\ref{tab:coverage}) and what fraction the model's vocabulary contains.
+
+\emph{C2, exposure.} Audit the label list, the vocabulary, and the training images
+separately; state which were available and which were not. A vendor statement is not a
+verification.
+
+\emph{C3, two accuracies.} Report \vschar{} (the prediction describes the gold character)
+and \vsids{} (it describes the gold label) under one deterministic normal form, and report
+the dialect ceiling next to the second column.
+
+\emph{C4, arrangement.} Swap the two halves of a composed glyph across the canvas midline
+and measure whether the answer follows the edit (\emph{swap}) or repeats the original
+(\emph{keeps}). A reader that ignores position has high \emph{keeps} and zero \emph{swap}.
+
+\emph{C5, open vocabulary.} Evaluate on compositions that are not characters. A classifier
+cannot answer; a description system can, and the length of its answer shows whether it is
+describing or naming.
+
+\emph{C6, cost and intervals.} Report latency at a stated beam width and batch size, and
+give paired bootstrap intervals for every comparison; the differences that motivate
+architectural claims are often two or three points.
+
+\paragraph{Applying the protocol.}
+Table~\ref{tab:measure} applies C1--C3 to the runnable systems on the same 4,405 rows with
+the same normal form. The system built for this study is row one; it is not the point of the
+table. The point is the two rightmost columns: the character-level systems are capped at
+0.7551 before they read anything, and the two that reach 0.96 and 0.86 on characters spend
+most of their remaining budget on a dialect they cannot write.
+
+\begin{table}[H]
+\centering
+\setlength{\tabcolsep}{4pt}
+\caption{The same 4,405 Extension~J rows, one normal form. ``Ceiling'' is the best
+\vsids{} a character-only writer can reach on this holdout (0.7551); ``--'' means the
+system can write stroke programs in principle. Exposure is what its authors state or what
+its package proves, not what we could verify for its training images.}
+\label{tab:measure}
+\small
+\begin{tabular}{@{}l r r r l l@{}}
+\toprule
+System & \vschar & \vsids & Ceiling & Exposure & Coverage \\
+\midrule
+This survey's system & 0.9344 & 0.8883 & -- & none (local) & 100\% \\
+GlyphStudio & 0.9646 & 0.7432 & 0.7551 & unknown & 75.5\% \\
+han2ids v0.13 & \textbf{0.8658} & \textbf{0.6708} & 0.7551$^{\dagger}$ & vendor held out & 75.5\% \\
+han2ids v0.8 & 0.8636 & 0.6704 & 0.7551$^{\dagger}$ & vendor held out & 75.5\% \\
+han2ids v0.9 & 0.8304 & 0.6474 & 0.7551$^{\dagger}$ & vendor held out & 75.5\% \\
+han2ids v0.5 & 0.7862 & 0.6295 & 0.7551 & none (audited) & 75.5\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+$^{\dagger}$~v0.8, v0.9 and v0.13 carry 32, 34 and 84 stroke-chain tokens; they emitted one on
+2, 2 and 4 of 4,405 answers, so the ceiling is the operative one in practice. v0.13 (12-11) is
+the current release: it ties v0.8 on top-1 (+0.23 points, interval $-0.45$ to $+0.93$) and trails
+it by 0.7 at top-5, so quoting either does not change the comparison below.
+
+\paragraph{Ranking reversal.}
+The same two systems reverse order when the reference changes. On a character-level
+reference, GlyphStudio scores 0.6192 exact while han2ids reaches 0.8377 on its own clean
+track; on the stroke-level reference above, GlyphStudio is 0.7432 and han2ids 0.6708.
+Neither model changed. The reversal is the dialect coefficient in action: a benchmark
+rewards the writer whose language matches its reference. Any leaderboard that does not
+state the reference language is measuring the benchmark.
+
+\paragraph{Arrangement and open vocabulary.}
+Table~\ref{tab:arrangement} reports C4. Two of the external systems and the final model
+built here have zero \emph{keeps}: after the halves are exchanged they never repeat the
+original structure, which is what a position-aware encoder should do. Our convolutional
+baseline has 0.7750 \emph{keeps} and zero \emph{swap}: the edit never enters its answer. The
+distinction is invisible in character accuracy and obvious in the counterfactual.
+
+\begin{table}[H]
+\centering
+\caption{Arrangement readout. \emph{orig} is accuracy on the original image, \emph{swap}
+after exchanging the two halves, \emph{keeps} the fraction of swapped images that still
+receive the original description. External rows use a 200-pair sample, the two local rows a
+120-pair sample; \emph{keeps} is the column that is stable across samples.}
+\label{tab:arrangement}
+\small
+\begin{tabular}{@{}l r r r@{}}
+\toprule
+System & orig & swap & keeps \\
+\midrule
+This survey's system (ViT encoder) & \textbf{0.8833} & 0.3333 & \textbf{0.0000} \\
+This survey's system (conv.\ encoder) & 0.7750 & 0.0000 & 0.7750 \\
+GlyphStudio & 0.8000 & 0.2450 & 0.0000 \\
+han2ids v0.8 & 0.7400 & 0.3000 & 0.0000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For C5, on 100 non-character compositions the description system scores 0.8000 and the
+one-level product 0.3800 under the same normal form; the mean answer is 18.9 tokens against
+6.6. The short answer names a known character; the long answer writes the arrangement. That
+is the clearest single-column evidence that the task is description, not classification.
+
+\paragraph{Failure modes of the ruler.}
+Two failures are invisible in the two accuracy columns. An expansion can be
+\emph{undecidable}: the normal form expands a character through its dictionary path, and a
+recursive path can exceed the expansion budget, in which case the row is reported as
+undecided rather than wrong (109 of 4,405 rows in our holdout). And a well-formed prediction
+can describe a different character whose dictionary path happens to coincide; exact match
+cannot separate that from a genuine synonym. A benchmark should report the undecided rate
+and should not treat the normal form as a total function.
+
+\paragraph{Threats to validity.}
+All measurements in this section were produced by one group, with one harness. The external
+systems were run from their released checkpoints at a single preprocessing (em-box, no
+test-time augmentation) and a single decoder setting (five-beam search); their authors'
+preferred settings can move a number by one or two points in either direction, and the
+vendor's own clean track is reported separately. The arrangement samples differ between the
+local rows (120 pairs) and the external rows (200 pairs); \emph{keeps} is stable across the
+two, the other two columns are not strictly comparable. Exposure is audited for one system
+and vendor-stated for the rest. Each run is a deterministic decode, and the intervals we
+quote come from a paired bootstrap over rows, not from repeated training.
+
+\section{Open Problems}
+\label{sec:open}
+
+\paragraph{Open vocabulary versus alphabet size.}
+A character-level alphabet of 10k parts writes short answers and generalizes, but it cannot
+describe a part that is not a character. A stroke-level alphabet describes anything and
+writes long, brittle answers. A system should carry both and let the decoder choose, which
+is where the dual-dialect release points.
+
+\paragraph{Writing strokes.}
+Only the system in this survey uses stroke programs as its primary terminal; the v0.8 and v0.13
+releases emitted one on 2 and 4 of 4,405 rows. Whether a model can be trained to prefer the
+reference's level, rather than the shortest equivalent, is open.
+
+\paragraph{Arrangement.}
+The counterfactual is cheap and consistent: position-aware encoders read the swap,
+position-blind ones do not. No benchmark reports it, and a model can reach 96\% character
+accuracy while the benchmark says nothing about arrangement.
+
+\paragraph{Compositional generalization.}
+Every leaf of every holdout label already occurs in training, so the task is unseen
+arrangements, not unseen parts. A composition of two parts that never co-occur in training
+is the harder test, and the rendering pipeline can generate it without limit.
+
+\paragraph{Domain shift.}
+Rendered code charts and real manuscripts are different distributions. The 2026 releases of
+han2ids show the trade-off in its purest form: adding historical crops moves the manuscript
+track from 0.6\% to 40.8\% and costs three points on clean renders. A benchmark that reports
+one number cannot express this; one that reports a track per domain can.
+
+\paragraph{A reproducible benchmark.}
+No split is reproducible by a third party. Extension~J and IRG WS2024 are the best
+candidates: public, outside the common training inventories, and used by at least two
+groups. What is missing is a released image set, a fixed label inventory, an exposure audit,
+a dialect-neutral normal form with its converter, and a redistributable license.
+
+\paragraph{Cost and licensing.}
+The generators range from 20 to 39 million parameters and decode in 20--50\,ms per glyph at
+beam 1 to 5; the 10k-way softmax and grammar mask are a large part of it. The label sources
+do not share a license---BabelStone is public domain, CHISE and zi.tools have terms, fonts
+are OFL or vendor---and a benchmark that ships images inherits all of them.
+\section{Conclusion}
+\label{sec:conclusion}
+
+Reading a glyph as a description is a different task from classifying it, and the
+difference is in the output language. The literature contains at least five activities that
+share the name image-to-\ids{}: annotation, faked-character detection, rendering reward,
+one-level decomposition, and open-vocabulary description. They emit different languages,
+and their numbers measure different things. On a stroke-level holdout, a character-level
+writer is capped at 0.7551 before it reads anything; that one fact explains most of the
+ranking reversals in the field.
+
+The protocol we propose is deliberately boring: state the coverage, audit the exposure,
+report two accuracies under one normal form, swap the halves, try a non-character, and give
+the cost. Applied to the systems that can be run, it separates reading from naming and
+shows that a 96\% character recognizer can be a 74\% describer. Four things would move the
+field: a released image set with a character-disjoint split, a dialect-neutral normal form
+with its converter, stroke-level labels and metrics as a first-class track, and the
+arrangement counterfactual in the default report. None of them requires a better encoder.
+Until they exist, a single image-to-\ids{} accuracy is a statement about a benchmark, not
+about a model.
+
+{\footnotesize
+\bibliographystyle{splncs04}
+\bibliography{references}
+}
+
+\end{document}

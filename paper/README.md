@@ -5,6 +5,13 @@ Target: **ICDAR 2027**, Kuala Lumpur, 18-22 August 2027. Springer LNCS, double b
 The rules and the plan live in [checklist.md](checklist.md); the deadlines are not negotiable and
 the CFP states there will be no extension.
 
+The manuscript is a **survey** (image-to-IDS: tasks, output languages, data, methods,
+evaluation), with the experiments of this repository as one measured case study. It replaced
+the earlier system paper on 2026-12-10. Because the field is small, the survey covers every
+system it found: Section 4 maps the families, Section 5 quotes the three research papers
+verbatim and reads what each establishes, and Section 6 takes apart the three runnable
+systems (GlyphStudio, han2ids, this study's) at the level of their vocabularies and decoders.
+
 ## Build
 
 ```powershell
@@ -18,8 +25,8 @@ default build cannot break; the xelatex path for CJK is in the checklist.
 
 | File | Why |
 | --- | --- |
-| `main.tex` | the paper. The skeleton carries the argument and the verified numbers; every prose gap is a red `\todo` |
-| `references.bib` | **empty on purpose.** No citation may be invented; the note inside lists what to add and in what order |
+| `main.tex` | the survey. Argument, system table, measurement table and evaluation protocol |
+| `references.bib` | 16 entries; no citation is invented. The four system papers were checked against public records |
 | `llncs.cls`, `splncs04.bst` | unmodified Springer files (LNCS class v2.1) |
 | `lncs/` | the rest of Springer's `llncs2e.zip`, for reference: `samplepaper.tex`, `llncsdoc.pdf`, `fig1.eps`, `readme.txt`, `history.txt`. Not part of the build |
 | `figures/` | generated figures. Render them with our own pipeline, do not draw them by hand |
@@ -34,6 +41,7 @@ default build cannot break; the xelatex path for CJK is in the checklist.
 
 ## Before submitting
 
-Anonymity sweep: no author names, no acknowledgements, no repository URL, and own prior work cited
-in the third person. `main.tex` currently says "Anonymous submission" and has no identifying link --
-keep it that way until camera-ready.
+Anonymity sweep: no author names, no acknowledgements, own prior work cited in the third
+person. The artifact footnote in the "this survey's system" subsection is a placeholder
+("URL withheld for blind review"); the real repository URL sits in a `% ARTIFACT-URL`
+comment next to it and must be restored at camera-ready. Keep it a placeholder until then.

@@ -1,5 +1,9 @@
 # ICDAR 2027 submission checklist
 
+> **2026-12-10**: the manuscript was converted to a survey (image-to-IDS: tasks, output
+> languages, data, methods, evaluation). The venue rules and the number table below still
+> apply; the page budget and the "open decisions" predate the pivot.
+
 Everything here was read off the official sources on 2026-11-19; the URLs are at the bottom.
 Re-check the deadlines before submitting -- this file is a convenience, the CFP is the truth.
 
@@ -84,7 +88,7 @@ class, which is where our contribution is strongest.
 ```
 paper/
   main.tex        the paper (ASCII, builds with pdflatex)
-  references.bib  empty on purpose -- see the note inside
+  references.bib   16 verified entries (survey)
   figures/        generated figures (currently empty)
   llncs.cls       LNCS class (v2.1)  \
   splncs04.bst    LNCS BibTeX style    > from llncs2e.zip, unmodified
@@ -176,7 +180,7 @@ Do not retype these; each has a tool behind it (see `README.md` at the repositor
 
 ## Open decisions (settle before writing prose)
 
-- [ ] Title: the skeleton says "Describe, Do Not Classify"; alternatives welcome, decide in week 1.
+- [x] Title: settled as "Reading Glyphs as Descriptions: A Survey of Image-to-IDS for Chinese Characters" (survey pivot, 2026-12-10).
 - [ ] Is the 23.7% reachability result a contribution bullet or the paper's central anecdote?
 - [ ] Do we include latency? It is a real result but competes for pages against analysis.
 - [ ] Which single experiment fills Figure 1: a glyph without a code point, or the part-bag counterfactual?
