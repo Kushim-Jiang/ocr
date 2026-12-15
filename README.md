@@ -252,15 +252,20 @@ equivalence table used for every external comparison (`tools/eval_vs.py`, beam 4
 | **this repo, `vitnest2_best`** | **0.9344** | **0.8883** | yes |
 | GlyphStudio 0.1.0, IDS branch | 0.9646 | 0.7432 | unknown (third party; no training list in the package) |
 | GlyphStudio 0.1.0, unicode head | 0.9982 | 0.9734 | no (closed 101,997-way classifier) |
-| han2ids v0.5, beam 5 | 0.7862 | 0.6295 | yes |
-| han2ids v0.6, beam 5 | 0.7575 | 0.6057 | yes (historical crops unaudited) |
+| han2ids v0.13, `<zitools>`, beam 5 | **0.8658** | **0.6708** | vendor: Ext J held out |
+| han2ids v0.8, `<zitools>`, beam 5 | 0.8636 | 0.6704 | vendor: Ext J held out |
+| han2ids v0.9, `<zitools>`, beam 5 | 0.8304 | 0.6474 | vendor: Ext J held out |
 
-v0.6 is the current han2ids release. It adds multi-style composed glyphs and historical
-manuscript/stele crops and scores 2.9 points lower on this holdout (its own clean-render track
-also drops, 84.05% to 81.21%), so the table keeps the strongest measured release, v0.5, and uses
-the project's five-beam decoder rather than its faster greedy mode. The difference between the
-two releases, and the decoding gap, is measured row by row in
-[`docs/2026-12-03-han2ids-v06.md`](docs/2026-12-03-han2ids-v06.md).
+The han2ids numbers depend on the output dialect: the same v0.8 checkpoint scores 0.8120 / 0.6470
+with its `<babel>` prefix. v0.13 is the current release and the highest point estimate, but it only
+ties v0.8: +0.23 points on top-1 (paired bootstrap interval −0.45 to +0.93) and 0.7 points *behind*
+at top-5, because the two checkpoints swap 130 rows for 120. Its release notes claim +4 points on
+Extension J, which does not reproduce on this holdout; its larger stroke-chain vocabulary (84 vs
+32 tokens) is used on 4 of 4,405 answers instead of 2. The v0.8/v0.9 training scripts exclude
+Extension J code points; v0.13's release does not restate that and ships no training script, so the
+column stays `vendor: Ext J held out` and the vocabulary keeps 43–44 Ext J characters as
+components. The exposure audit and the full comparison are in
+[`docs/2026-12-11-han2ids-v013.md`](docs/2026-12-11-han2ids-v013.md).
 
 The `zero-shot` column is about the **output vocabulary**, not training exposure:
 all 4,298 Ext J characters occur in training, which is why a second inventory

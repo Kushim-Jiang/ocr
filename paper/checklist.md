@@ -155,7 +155,7 @@ Do not retype these; each has a tool behind it (see `README.md` at the repositor
 | Our `vs_char` / `vs_ids` (exposed, diagnostic) | 0.9700 / 0.9798 | `vitexp_best`, not a headline number |
 | External description system | 0.9646 / 0.7432, ceiling 0.7551 | independent third party; training list not public |
 | External closed-inventory head | 0.9982 / 0.9734 | 101,997-way classifier, in inventory |
-| Open-vocabulary prior system | 0.7862 / 0.6295 (v0.5, beam 5) | its published bundle |
+| Open-vocabulary prior system | 0.8658 / 0.6708 (v0.13, \<zitools\>, beam 5) | its released checkpoint; Ext J held out by its trainer; v0.8 ties at 0.8636 / 0.6704 |
 | Unreachable labels before vocab fix | 23.7%, round-trip 77% -> 100% | `tools/build_vocab_primitives.py`, HISTORY 5.42 |
 | Arrangement readout (`keeps`) | ours 0.000 (orig 0.8833), external 0.000 (orig 0.8000) | `tools/structure_readout.py` |
 | Open-vocabulary probe | 0.8000 ours vs 0.3800 external | `tools/open_vocab_probe.py` |
@@ -163,8 +163,9 @@ Do not retype these; each has a tool behind it (see `README.md` at the repositor
 
 ## Claim hygiene (the three caveats that must appear in the paper)
 
-1. The external system writes **lv1 only**, from a 3,176-part alphabet, so its `vs_ids` is capped at
-   0.7551. Our +14.5 points measure **expressive reach**, not recognition quality. Say so; claiming
+1. GlyphStudio writes **lv1 only**, from a 3,176-part alphabet, so its `vs_ids` is capped at
+   0.7551. Our +14.5 points over it (0.8883 vs 0.7432) and +21.8 over han2ids v0.13
+   (0.8883 vs 0.6708) measure **expressive reach**, not recognition quality. Say so; claiming
    a recognition win here would be dishonest and an ICDAR reviewer who knows the field will notice.
 2. The external system's **training list is not public**. Our `vs_char` is 3.0 points *below* it and
    the cause is **unknown**. Never write "it saw the holdout" -- that was a wrong inference in a

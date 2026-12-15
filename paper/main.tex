@@ -266,7 +266,7 @@ The multiplication is visible in the measurements. A system that reads 96.46\% o
 glyphs correctly but writes dictionary paths has an expected \vsids{} of
 $0.9646 \times 0.7551 = 0.728$; one such system measures 0.7432, slightly above the
 prediction because it sometimes writes an equivalent form that is not the first dictionary
-path. A system that reads 86.36\% has an expected 0.652 and measures 0.6704. The residual
+path. A system that reads 86.58\% has an expected 0.654 and measures 0.6708. The residual
 above the prediction is the only part of \vsids{} that is recognition; the rest is the
 dialect. This is why we report the ceiling next to the column rather than a single number.
 
@@ -633,7 +633,10 @@ write more than the model chooses to write.
 The releases are also a natural experiment in data. v0.6 added historical crops and lost
 2.9 points on clean renders; v0.8 added the dual dialect and gained 7.7 points over v0.5;
 v0.9 added scan robustness and lost 3.3 points against v0.8. The encoder and decoder did not change
-across the three. Every movement is data or output language.
+across the three. Every movement is data or output language. The 12-11 release keeps the model
+and rewrites the output layer---one dialect, four normalised component forms, no entity tokens,
+84 stroke-chain tokens instead of 34---and moves nothing: it ties v0.8 on top-1, trails it by
+0.7 points at top-5, and writes a stroke chain on 4 of 4,405 answers instead of 2.
 
 \subsection{This survey's system: stroke leaves and no position}
 
@@ -722,6 +725,7 @@ System & \vschar & \vsids & Ceiling & Exposure & Coverage \\
 \midrule
 This survey's system & 0.9344 & 0.8883 & -- & none (local) & 100\% \\
 GlyphStudio & 0.9646 & 0.7432 & 0.7551 & unknown & 75.5\% \\
+han2ids v0.13 & \textbf{0.8658} & \textbf{0.6708} & 0.7551$^{\dagger}$ & vendor held out & 75.5\% \\
 han2ids v0.8 & 0.8636 & 0.6704 & 0.7551$^{\dagger}$ & vendor held out & 75.5\% \\
 han2ids v0.9 & 0.8304 & 0.6474 & 0.7551$^{\dagger}$ & vendor held out & 75.5\% \\
 han2ids v0.5 & 0.7862 & 0.6295 & 0.7551 & none (audited) & 75.5\% \\
@@ -729,14 +733,15 @@ han2ids v0.5 & 0.7862 & 0.6295 & 0.7551 & none (audited) & 75.5\% \\
 \end{tabular}
 \end{table}
 
-$^{\dagger}$~v0.8 and v0.9 carry 32 and 34 stroke-chain tokens. They could in principle
-exceed the character ceiling, but on this holdout they emitted a stroke chain on 2 of 4,405
-answers, so the ceiling is the operative one in practice.
+$^{\dagger}$~v0.8, v0.9 and v0.13 carry 32, 34 and 84 stroke-chain tokens; they emitted one on
+2, 2 and 4 of 4,405 answers, so the ceiling is the operative one in practice. v0.13 (12-11) is
+the current release: it ties v0.8 on top-1 (+0.23 points, interval $-0.45$ to $+0.93$) and trails
+it by 0.7 at top-5, so quoting either does not change the comparison below.
 
 \paragraph{Ranking reversal.}
 The same two systems reverse order when the reference changes. On a character-level
 reference, GlyphStudio scores 0.6192 exact while han2ids reaches 0.8377 on its own clean
-track; on the stroke-level reference above, GlyphStudio is 0.7432 and han2ids 0.6704.
+track; on the stroke-level reference above, GlyphStudio is 0.7432 and han2ids 0.6708.
 Neither model changed. The reversal is the dialect coefficient in action: a benchmark
 rewards the writer whose language matches its reference. Any leaderboard that does not
 state the reference language is measuring the benchmark.
@@ -800,8 +805,8 @@ writes long, brittle answers. A system should carry both and let the decoder cho
 is where the dual-dialect release points.
 
 \paragraph{Writing strokes.}
-Only the system in this survey uses stroke programs as its primary terminal; the v0.8
-release emitted one on 2 of 4,405 rows. Whether a model can be trained to prefer the
+Only the system in this survey uses stroke programs as its primary terminal; the v0.8 and v0.13
+releases emitted one on 2 and 4 of 4,405 rows. Whether a model can be trained to prefer the
 reference's level, rather than the shortest equivalent, is open.
 
 \paragraph{Arrangement.}
