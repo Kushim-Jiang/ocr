@@ -583,6 +583,58 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": True, "link": row})
             return
 
+        if path == "/api/source-link":
+            ziid = str(body.get("ziid") or "").strip().upper()
+            src = str(body.get("source") or "").strip().upper()
+            action = str(body.get("action") or "link").strip()
+            entry = _store.by_ziid.get(ziid)
+            if entry is None or not src:
+                self._json({"ok": False, "error": "unknown ziid/source"}, 400)
+                return
+            ov_path = ROOT / "link_overrides.json"
+            try:
+                ov = json.loads(ov_path.read_text(encoding="utf-8-sig"))
+            except Exception:
+                ov = {}
+            goto = [g for g in (ov.get("goto") or []) if str(g.get("s") or "").upper() != src]
+            if action == "link":
+                goto.append({"s": src, "d": ziid})
+            # exclude/restore：记进 source_exclude（人工否掉这个来源）
+            se = ov.get("source_exclude") or {}
+            cur = [x for x in (se.get(ziid) or []) if str(x).upper() != src]
+            if action == "exclude":
+                cur.append(src)
+            if cur:
+                se[ziid] = sorted(set(cur))
+            elif ziid in se:
+                se.pop(ziid)
+            if se:
+                ov["source_exclude"] = se
+            else:
+                ov.pop("source_exclude", None)
+            if goto:
+                ov["goto"] = goto
+            else:
+                ov.pop("goto", None)
+            ex = [x for x in (ov.get("goto_exclude") or []) if str(x).upper() != src]
+            if ex:
+                ov["goto_exclude"] = ex
+            else:
+                ov.pop("goto_exclude", None)
+            tmp = ov_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(ov, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            tmp.replace(ov_path)
+            _linker._load_overrides()
+            ann = _store.annotations.get(ziid) or {}
+            try:
+                row = _linker.link(ziid, ann.get("ids") or "", entry=entry["entry"],
+                                   code=entry["code"], source=(ann or {}).get("source") or "")
+            except Exception as e:  # pragma: no cover
+                self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 500)
+                return
+            self._json({"ok": True, "link": row})
+            return
+
         if path == "/api/annotate":
             ziid = str(body.get("ziid") or "").strip().upper()
             ids = str(body.get("ids") or "").strip()

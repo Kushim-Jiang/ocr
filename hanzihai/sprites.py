@@ -34,6 +34,9 @@ class SpriteStore:
             "U": ("yedict", YEDICT / "sprites_u"),
             "W": ("yedict", YEDICT / "sprites_w"),
             "P": ("yedict", YEDICT / "sprites_p"),
+            "T": ("yedict", YEDICT / "sprites_t"),
+            "V": ("yedict", YEDICT / "sprites_v"),
+            "N": ("yedict", YEDICT / "sprites_n"),
             "Z": ("open", OPEN_DATA / "zh1.0" / "sprites"),
         }
 

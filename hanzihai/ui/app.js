@@ -732,6 +732,22 @@ async function restoreHistory(h) {
   }
 }
 
+async function setSourceLink(item, source, action) {
+  try {
+    const r = await fetch('/api/source-link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ziid: item.ziid, source, action }),
+    });
+    const data = await r.json();
+    if (!data.ok) throw new Error(data.error || 'failed');
+    setHint(action === 'link' ? `已把 ${source} 改挂到 ${item.ziid}` : `已取消 ${source} 的汇入`, 'ok');
+    await loadCurrent();
+  } catch (e) {
+    setHint('操作失败：' + (e.message || e), 'err');
+  }
+}
+
 async function setZExclude(item, slot, action) {
   try {
     const r = await fetch('/api/z-exclude', {
@@ -922,7 +938,6 @@ function linkSection(item) {
   body.appendChild(lvRow);
 
   if (target) {
-    body.appendChild(gotoPair(item.ziid, target.ziid));
     const row = h('div', 'link-row');
     row.append(document.createTextNode(`Hanzihai → ${target.kind} `));
     row.appendChild(h('b', '', target.ziid));
@@ -946,26 +961,80 @@ function linkSection(item) {
     wrap.appendChild(x);
     return wrap;
   };
-  if (zsAll.length) {
-    const figs = h('div', 'goto-pairs');
-    for (const s of zs.slice(0, 3)) figs.appendChild(slotChip(s));
-    if (zsAll.length > 3) figs.appendChild(h('span', 'goto-more', `+${zsAll.length - 3}`));
-    body.appendChild(figs);
-    const goto = h('div', 'link-goto');
-    const targetLine = h('div');
-    targetLine.append(document.createTextNode(`${item.ziid} → ${target ? target.ziid : '?'}`));
-    goto.appendChild(targetLine);
-    const zLine = h('div');
-    zLine.append(document.createTextNode(`Z页位 → ${item.ziid}：`));
-    zLine.append(document.createTextNode(zs.slice(0, 6).join('、') + (zsAll.length > 6 ? ` … 共 ${zsAll.length} 个` : '')));
-    goto.appendChild(zLine);
-    body.appendChild(goto);
+
+  // 所有组一起列（同一行，按组打标签），每项都带雪碧图
+  const others = link.other_sources || [];
+  const groups = new Map();
+  const pushGroup = (g, chip) => {
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(chip);
+  };
+
+  const thumb = (z) => {
+    const im = h('img', 'src-thumb');
+    im.src = glyphFor(z);
+    im.alt = z;
+    im.title = z;
+    im.addEventListener('error', () => { im.style.display = 'none'; });
+    return im;
+  };
+
+  for (const s of zs) {
+    const chip = h('span', 'src-chip z');
+    chip.appendChild(thumb(s));
+    chip.appendChild(h('span', 'src-arrow', '→'));
+    chip.appendChild(thumb(item.ziid));
+    chip.appendChild(h('span', 'src-code', s));
+    const x = h('button', 'btn ghost slot-x', '✕');
+    x.type = 'button';
+    x.title = '不挂这个页位（记进 link_overrides.json 的 z_exclude）';
+    x.addEventListener('click', (ev) => { ev.preventDefault(); setZExclude(item, s, 'exclude'); });
+    chip.appendChild(x);
+    pushGroup('Z', chip);
   }
+  for (const o of others.slice(0, 20)) {
+    const wrap = h('span', 'src-wrap');
+    const b = h('button', 'src-chip' + (o.linked ? ' on' : ''));
+    b.type = 'button';
+    b.title = o.linked
+      ? `${o.s} 已汇入本条目（点一下取消汇入）`
+      : `${o.s} 现在汇入 ${o.d}，点击改挂到本条目 ${item.ziid}`;
+    b.appendChild(thumb(o.s));
+    b.appendChild(h('span', 'src-code', o.s));
+    if (!o.linked) b.appendChild(h('span', 'goto-more', `→${o.d}`));
+    b.addEventListener('click', async (ev) => {
+      ev.preventDefault();
+      await setSourceLink(item, o.s, o.linked ? 'unlink' : 'link');
+    });
+    wrap.appendChild(b);
+    const x = h('button', 'btn ghost slot-x', '✕');
+    x.type = 'button';
+    x.title = '不认这个来源（记进 link_overrides.json 的 source_exclude）';
+    x.addEventListener('click', async (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      await setSourceLink(item, o.s, 'exclude');
+    });
+    wrap.appendChild(x);
+    pushGroup(o.group, wrap);
+  }
+  const order = ['Z', 'U', 'V', 'W', 'T', 'N', 'P'];
+  const keys = [...groups.keys()].sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  const allRow = h('div', 'link-row src-row');
+  for (const g of keys) {
+    allRow.appendChild(h('span', 'group-tag', `${g} 组`));
+    for (const chip of groups.get(g)) allRow.appendChild(chip);
+  }
+  body.appendChild(allRow);
 
   if (link.lv_error) body.appendChild(h('div', 'link-row', 'lv 查询失败：' + link.lv_error));
 
   const zx = link.z_excluded || [];
-  if (zx.length) {
+  const ox = link.other_excluded || [];
+  if (zx.length || ox.length) {
     const row = h('div', 'link-row');
     row.append(document.createTextNode('已否决：'));
     for (const s of zx) {
@@ -973,6 +1042,13 @@ function linkSection(item) {
       b.type = 'button';
       b.title = '恢复这个页位';
       b.addEventListener('click', () => setZExclude(item, s, 'restore'));
+      row.appendChild(b);
+    }
+    for (const s of ox) {
+      const b = h('button', 'btn ghost slot-x', s + ' ↺');
+      b.type = 'button';
+      b.title = '恢复这个来源';
+      b.addEventListener('click', () => setSourceLink(item, s, 'restore'));
       row.appendChild(b);
     }
     body.appendChild(row);

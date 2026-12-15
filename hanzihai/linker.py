@@ -158,6 +158,23 @@ def _local_lv(ids: str) -> dict:
     return {"lv1": folded, "lv2": None, "local": True}
 
 
+ZHAI_LAST_PAGE = 1781
+
+
+def slot_page(slot: str) -> int:
+    """页位号 → 印刷页：Z + 页桶(0-9,A-H) + (页%100)*100 + 页内位次。"""
+    try:
+        bucket = int(slot[1], 36)
+        return bucket * 100 + int(slot[2:6]) // 100
+    except Exception:
+        return 99999
+
+
+def in_book_slot(slot: str) -> bool:
+    return len(slot) == 6 and slot[:1] == "Z" and slot[1:2] not in ("I", "J") \
+        and slot_page(slot) <= ZHAI_LAST_PAGE
+
+
 class Linker:
     def __init__(self, data_dir: Path | None = None, repo_data: Path | None = None):
         self.data_dir = data_dir or DATA
@@ -315,6 +332,12 @@ class Linker:
                 d = str(r.get("d") or "").upper()
                 if s and d:
                     self.redirect[s] = d
+        self._load_redirect_rev()
+
+    def _load_redirect_rev(self) -> None:
+        self.redirect_rev = collections.defaultdict(list)
+        for s, d in self.redirect.items():
+            self.redirect_rev[d].append(s)
 
     def _load_char_index(self) -> None:
         for group, idx, cidx in (("U", self.u_index, self.u_char), ("W", self.w_index, self.w_char)):
@@ -501,9 +524,9 @@ class Linker:
                 sources.update(self.z_index.get(e, ()))
             if len(key) == 1:
                 sources.update(self.z_index.get(key, ()))
-        # 页位号只保留 Z0–ZH；ZI/ZJ 是本期新条目。
-        out = sorted(s for s in sources if len(s) == 6 and s.startswith("Z")
-                     and s[1:2] not in ("I", "J"))
+        # 页位号只保留 Z0–ZH 且在书内（≤1781 页）；ZI/ZJ 是本期新条目，
+        # 页 1782 起是汉字海的编号（不是字海书上的格），不参与页位匹配。
+        out = sorted(s for s in sources if in_book_slot(s))
         # 页位已经被别的条目占着（redirect 里指向另一个 ZI）就不再提议，先到先得；
         # 想抢回来写在 link_overrides.json 的 entries/goto 里。
         if ziid:
@@ -549,6 +572,46 @@ class Linker:
         excluded = {str(s).upper() for s in ((self.overrides.get("z_exclude") or {}).get(ziid) or [])}
         if excluded:
             zs = [s for s in zs if s not in excluded]
+        # 其它组记录（P/T/N/Z…，非字海页位）：已经汇入本条目的 / 还挂在同一个本字上的
+        others: list[dict] = []
+        other_excluded = {str(x).upper() for x in ((self.overrides.get("source_exclude") or {}).get(ziid) or [])}
+        if target:
+            tz = target["ziid"]
+            ov = {}
+            for g in (self.overrides.get("goto") or []):
+                ov[str(g.get("s") or "").upper()] = str(g.get("d") or "").upper()
+
+            def _is_slot(x: str) -> bool:
+                # 任何 Z 页位（含书外页 1782+）都算页位，不进「其它组」
+                return len(x) == 6 and x[:1] == "Z" and x[1:2] not in ("I", "J")
+
+            seen: set[str] = set()
+            for s in sorted(self.redirect_rev.get(ziid, [])):
+                if _is_slot(s) or s == ziid:
+                    continue
+                others.append({"s": s, "d": ziid, "group": s[:1], "linked": True})
+                seen.add(s)
+            for s in sorted(ov):
+                if ov[s] == ziid and s != ziid and not _is_slot(s) and s not in seen:
+                    others.append({"s": s, "d": ziid, "group": s[:1], "linked": True})
+                    seen.add(s)
+            for s in sorted(self.redirect_rev.get(tz, [])):
+                if _is_slot(s) or s == ziid or s in seen:
+                    continue
+                linked = ov.get(s) == ziid
+                others.append({"s": s, "d": ziid if linked else tz, "group": s[:1], "linked": linked})
+                seen.add(s)
+            # 再往下一层：中间记录（如已并入的 W 号）自己的旧号（PI → WJ…）
+            for w in sorted(self.redirect_rev.get(tz, [])):
+                if _is_slot(w):
+                    continue
+                for s in sorted(self.redirect_rev.get(w, [])):
+                    if _is_slot(s) or s == ziid or s in seen:
+                        continue
+                    others.append({"s": s, "d": w, "group": s[:1], "linked": False})
+                    seen.add(s)
+            if other_excluded:
+                others = [o for o in others if o["s"] not in other_excluded]
         row = {
             "ziid": ziid,
             "entry": int(entry) if entry else None,
@@ -565,6 +628,8 @@ class Linker:
             "hz_goto": ({"s": ziid, "d": target["ziid"]} if target else None),
             "z_count": len(zs),
             "z_excluded": sorted(excluded),
+            "other_sources": others,
+            "other_excluded": sorted(other_excluded),
             "z_sources": zs,
             "z_preview": zs[:200],
             "z_goto": ([{"s": s, "d": ziid} for s in zs[:20]] if zs else []),

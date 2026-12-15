@@ -101,7 +101,8 @@ def main() -> None:
                 continue
             if n <= args.limit:
                 hz.append({"s": s, "d": d})
-        elif s.startswith("Z") and d.startswith(("ZI", "ZJ")):
+        elif d.startswith(("ZI", "ZJ")):
+            # 任何组（P/T/N/Z 页位…）指向汉字海条目的汇入都写进 redirect
             if d in {e["ziid"] for e in entries}:
                 zmap[s] = d
 
@@ -156,7 +157,7 @@ def main() -> None:
     plan: dict[str, dict[str, str]] = defaultdict(dict)
     for r in hz + [{"s": s, "d": d} for s, d in zmap.items()]:
         s, d = r["s"].upper(), r["d"].upper()
-        if len(s) == 6 and s[0] == "Z":
+        if len(s) == 6:
             plan[s[:2]][s] = d
     conflicts = 0
     for prefix, rows in sorted(plan.items()):
