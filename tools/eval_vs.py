@@ -141,6 +141,7 @@ def center_glyph(im, size=224):
     out.paste(ink, ((side - ink.width) // 2, (side - ink.height) // 2))
     return out.resize((size, size), Image.BILINEAR)
 
+@torch.no_grad()
 def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_pool, len_alpha=0.0,
             scales=None, dialect_filter=False, dialect_mask=False, bigram_allow=None,
             extras=None, use_bbox=False, start_tokens=None, gs_normalize=False,
@@ -208,6 +209,13 @@ def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_po
                 keep = [t for t in texts if not _dialect_violation(t)]
                 texts = keep or texts
             out.append(texts)
+        # Beam decoding allocates tensors whose shapes change with the prefix
+        # length, so on Windows/WDDM the caching allocator's *reserved* memory
+        # grows across batches even though the live set stays under 1 GB
+        # (measured: 4k rows -> 16 GB reserved, 131 MB live).  Without periodic
+        # release a long evaluation spills into shared memory and finally OOMs.
+        if device.type == "cuda" and (s // batch + 1) % 8 == 0:
+            torch.cuda.empty_cache()
     return out
 
 
