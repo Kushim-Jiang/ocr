@@ -128,9 +128,9 @@ B32 模型、2,000 行 stride-10 子集：
 | **4-scale + erode + erode2** | **0.8441** | 0.9748 | **0.7300** | 0.9073 |
 
 （full erode TTA 输出：`temp/gen/final_tta_erode20k.json`；base TTA 输出：
-`temp/gen/final_tta_base20k.json`。同模型在共同 16k 子集上 TTA unencoded
-**0.7239**，overall 0.8274。base TTA 相对 plain 仍提升 unencoded +2.05；
-形态学视图在 base 上再 +0.47 unencoded、overall +0.14。）
+`temp/gen/final_tta_base20k.json`。同模型在共同 16k 子集上 plain 0.8158 /
+unencoded 0.7004，TTA 0.8274 / unencoded **0.7239**。base TTA 相对 plain 仍
+提升 unencoded +2.05；形态学视图在 base 上再 +0.47 unencoded、overall +0.14。）
 
 ## 5. 负结果（全部可复现）
 
@@ -190,3 +190,17 @@ $venv = ".venv\Scripts\python.exe"
 
 数据构建/伪标签筛选脚本在 `temp/` 的临时脚本中有完整记录；主要新推理开关在
 `tools/eval_vs.py`、`tools/ws2024.py`。
+
+本轮关键中间文件（均在本地，未进 git）：
+
+- 候选清单：`temp/hz_pseudo_eval/labels.jsonl`（31,497 行，sn→ziid）；
+- 候选预测：`temp/gen/pseudo_bal50synth.json`（A/B 初版）、
+  `temp/gen/pseudo_pseudo16.json`（分层更新）、`temp/gen/pseudo_synth.json`
+  与 `temp/gen/pseudo_unenc.json`（旧模型一致性）；
+- 训练标签（`D:\ocr_full\yedict_all\`）：
+  `labels_v2_hz_bal50.jsonl`、`labels_v2_pseudo_hz_v2.jsonl`（A）、
+  `labels_v2_pseudo_extra.jsonl`（B）、
+  `labels_v2_hz_bal50_pseudoA16_B32.jsonl`（最终 mixed labels）；
+- 最终模型：`checkpoints/full2_hz_bal50_pseudoA16_B32_last.pt`，vocab
+  `checkpoints/full2_hz_bal50_pseudoA16_B32_vocab.txt`（内容同
+  `temp/gen/full2_vocab.txt`，10,752 tokens）。
