@@ -242,6 +242,8 @@ def cmd_eval(args: argparse.Namespace) -> None:
                     canonicalize=args.canonicalize,
                     smart=args.smart,
                     center=args.center,
+                    augs=getattr(args, "tta_augs", None),
+                    skip_base=getattr(args, "tta_no_base", False),
                     start_tokens=([tok._token_to_id[args.start_token]]
                                   if args.start_token else None))
 
@@ -341,6 +343,11 @@ def main() -> None:
     e.add_argument("--len-alpha", type=float, default=0.0)
     e.add_argument("--tta-scales", nargs="*", type=float, default=None,
                    help="test-time views averaged per step, e.g. 1.0 1.15")
+    e.add_argument("--tta-augs", nargs="*", default=None,
+                   help="extra view perturbations averaged with the base views, "
+                        "e.g. blur contrast rot2")
+    e.add_argument("--tta-no-base", action="store_true",
+                   help="drop the identity view and average only the --tta-augs views")
     e.add_argument("--ensemble", default="",
                    help="comma-separated extra checkpoints averaged with the primary one")
     e.add_argument("--start-token", default="",

@@ -46,7 +46,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -141,11 +141,47 @@ def center_glyph(im, size=224):
     out.paste(ink, ((side - ink.width) // 2, (side - ink.height) // 2))
     return out.resize((size, size), Image.BILINEAR)
 
+def tta_augment(im: Image.Image, name: str) -> Image.Image:
+    """Apply one lightweight display perturbation for TTA views."""
+    if not name or name == "none":
+        return im
+    if name == "blur":
+        return im.filter(ImageFilter.GaussianBlur(0.8))
+    if name == "erode":       # shrink dark ink
+        return im.filter(ImageFilter.MaxFilter(3))
+    if name == "erode2":      # stronger ink shrink
+        return im.filter(ImageFilter.MaxFilter(5))
+    if name == "erode3":
+        return im.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MaxFilter(3))
+    if name == "erode4":
+        return im.filter(ImageFilter.MaxFilter(7))
+    if name == "erode5":
+        return im.filter(ImageFilter.MaxFilter(9))
+    if name == "dilate":      # thicken dark ink
+        return im.filter(ImageFilter.MinFilter(3))
+    if name == "contrast":
+        return ImageEnhance.Contrast(im).enhance(1.25)
+    if name == "bright":
+        return ImageEnhance.Brightness(im).enhance(1.1)
+    if name == "autocontrast":
+        return ImageOps.autocontrast(im)
+    if name == "rot2":
+        return im.rotate(2.0, resample=Image.BILINEAR, fillcolor=255)
+    if name == "rotm2":
+        return im.rotate(-2.0, resample=Image.BILINEAR, fillcolor=255)
+    if name == "noise":
+        arr = np.asarray(im, dtype=np.float32)
+        rng = np.random.default_rng(0)
+        arr = np.clip(arr + rng.normal(0.0, 8.0, arr.shape), 0, 255).astype(np.uint8)
+        return Image.fromarray(arr)
+    raise ValueError(f"unknown TTA augmentation: {name}")
+
+
 @torch.no_grad()
 def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_pool, len_alpha=0.0,
             scales=None, dialect_filter=False, dialect_mask=False, bigram_allow=None,
             extras=None, use_bbox=False, start_tokens=None, gs_normalize=False,
-            canonicalize=False, smart=False, center=False):
+            canonicalize=False, smart=False, center=False, augs=None, skip_base=False):
     """Decode each image; ``scales`` > one entry averages the views' distributions.
 
     A single scale is the production path.  With several, every view is encoded and
@@ -156,11 +192,15 @@ def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_po
     """
     patch = 16 if getattr(model.encoder, "vit", None) is not None else 4
     sides = [max(patch, int(round(size * s / patch)) * patch) for s in (scales or [1.0])]
+    aug_names = list(augs or []) if skip_base else [None] + list(augs or [])
+    if not aug_names:
+        aug_names = [None]
     out = []
     for s in range(0, len(images), batch):
         chunk = images[s : s + batch]
         mems = []
         for side in sides:
+          for aug in aug_names:
             if center:
                 ims = [center_glyph(im, side) for im in chunk]
             elif smart:
@@ -172,6 +212,8 @@ def predict(model, tok, gram, images, size, max_len, beam, batch, device, mem_po
                 ims = [gs_normalize_image(im, side) for im in chunk]
             else:
                 ims = [im.convert("L").resize((side, side), Image.BILINEAR) for im in chunk]
+            if aug:
+                ims = [tta_augment(im, aug) for im in ims]
             xb = torch.stack(
                 [
                     torch.from_numpy(
@@ -241,6 +283,11 @@ def main() -> None:
     ap.add_argument("--tta-scales", nargs="*", type=float, default=None,
                     help="test-time views; >1 entry averages the per-step distributions. "
                          "e.g. 1.0 1.15 (224 px and 256 px for a 16-px ViT)")
+    ap.add_argument("--tta-augs", nargs="*", default=None,
+                    help="extra view perturbations averaged with the base views, "
+                         "e.g. blur contrast rot2")
+    ap.add_argument("--tta-no-base", action="store_true",
+                    help="drop the identity view and average only the --tta-augs views")
     ap.add_argument("--len-alpha", type=float, default=0.0,
                     help="beam length normalisation: score / len**alpha (0 = raw log-prob)")
     ap.add_argument("--ensemble", default="",
@@ -307,6 +354,8 @@ def main() -> None:
                     use_bbox=bool(a.get("bbox", False)),
                     gs_normalize=bool(a.get("enc_pplcnet", False)),
                     canonicalize=getattr(args, "canonicalize", False),
+                    augs=getattr(args, "tta_augs", None),
+                    skip_base=getattr(args, "tta_no_base", False),
                     start_tokens=([tok._token_to_id[args.start_token]]
                                   if args.start_token else None))
 
