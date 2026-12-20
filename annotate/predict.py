@@ -32,6 +32,10 @@ sys.path.insert(0, str(GS / "glyphstudio" / "vendor"))
 
 OURS_DEFAULT = "temp/gen/compactStruct_best.pt"
 
+# han2ids 最新版（v0.14.0-zitools，2026-12-17）: 源码 + soup 检查点
+H2I_SRC = REPO / "temp" / "h2i_src_v014" / "han2ids-0.14.0-zitools" / "src"
+H2I_DEFAULT = "temp/h2i_ckpt/han2ids-v0.14-zitools-soup.pt"
+
 
 def dedupe(cands: list[str], n: int = 5) -> list[str]:
     out: list[str] = []
@@ -65,6 +69,54 @@ def run_ours(ckpt_path: Path, images: list[Image.Image], device, beam: int, batc
     del model
     torch.cuda.empty_cache()
     return [dedupe(p) for p in preds]
+
+
+def run_han2ids(ckpt_path: Path, images: list[Image.Image], device, beam: int, batch: int):
+    """han2ids v0.14（GlyphIDS）逐批 beam 解码；与 eval_v013.py 的 prepare 同一把尺子。"""
+    sys.path.insert(0, str(H2I_SRC))
+    from han2ids.grammar import generate_beam_batch
+    from han2ids.model import GlyphIDS
+    from han2ids.tokenizer import Vocabulary
+
+    ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    itos = ck["itos"]
+    model = GlyphIDS(len(itos), ck["args"]["encoder"], max_len=ck["args"].get("max_len", 48))
+    model.load_state_dict(ck["model"])
+    model.to(device).eval()
+    vocab = Vocabulary(itos)
+    token = "<zitools>"
+    prefix = vocab.stoi[token] if token in vocab.stoi else None
+
+    out: list[list[str]] = []
+    for s in range(0, len(images), batch):
+        chunk = images[s:s + batch]
+        xb = torch.stack([h2i_prepare(im) for im in chunk]).to(device)
+        with torch.inference_mode():
+            beams = generate_beam_batch(model, xb, itos, k=beam, prefix_token=prefix)
+        for cand in beams:
+            out.append(dedupe([c[0] for c in cand]))
+    del model
+    torch.cuda.empty_cache()
+    return out
+
+
+def h2i_prepare(image: Image.Image) -> torch.Tensor:
+    """白边墨字、224 方图、均值/方差 0.5（与 eval_v013.prepare 相同）。"""
+    from PIL import ImageOps
+
+    if image.mode in ("LA", "RGBA", "PA"):
+        ground = Image.new("RGBA", image.size, (255, 255, 255, 255))
+        ground.alpha_composite(image.convert("RGBA"))
+        image = ground.convert("L")
+    else:
+        image = image.convert("L")
+    array = np.asarray(image)
+    border = np.concatenate([array[0, :], array[-1, :], array[:, 0], array[:, -1]])
+    if float(np.median(border)) < 127.0:
+        image = ImageOps.invert(image)
+    padded = ImageOps.pad(image, (224, 224), color=255)
+    x = torch.from_numpy(np.asarray(padded, dtype=np.float32) / 255)
+    return x.unsqueeze(0).repeat(3, 1, 1).sub_(0.5).div_(0.5)
 
 
 def run_gs(ids_dir: Path, images: list[Image.Image], device, beam: int, batch: int, ensemble: bool):
@@ -105,6 +157,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=str(REPO / "annotate" / "data"))
     ap.add_argument("--ours-ckpt", default=OURS_DEFAULT)
+    ap.add_argument("--ours-kind", default="ours", choices=["ours", "han2ids"],
+                    help="ours=本仓库 compactStruct；han2ids=han2ids v0.14")
     ap.add_argument("--gs-ensemble", action="store_true", default=True)
     ap.add_argument("--gs-single", dest="gs_ensemble", action="store_false")
     ap.add_argument("--beam-ours", type=int, default=8)
@@ -139,9 +193,12 @@ def main() -> None:
         if not ckpt.is_absolute():
             ckpt = REPO / ckpt
         t0 = time.time()
-        preds = run_ours(ckpt, images, device, args.beam_ours, args.batch)
+        if args.ours_kind == "han2ids":
+            preds = run_han2ids(ckpt, images, device, args.beam_ours, args.batch)
+        else:
+            preds = run_ours(ckpt, images, device, args.beam_ours, args.batch)
         ours = {it["ziid"]: p for it, p in zip(items, preds)}
-        print(f"ours: {len(preds)} in {time.time() - t0:.0f}s", flush=True)
+        print(f"ours({args.ours_kind}): {len(preds)} in {time.time() - t0:.0f}s", flush=True)
 
     if not args.no_gs:
         t0 = time.time()
@@ -162,7 +219,8 @@ def main() -> None:
         "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "models": {
             "ours": {"checkpoint": str(Path(args.ours_ckpt)), "beam": args.beam_ours,
-                     "name": "咱的模型 · compactStruct"},
+                     "name": ("han2ids · v0.14-zitools" if args.ours_kind == "han2ids"
+                              else "IDScribe v1.0")},
             "gs": {"ids_dir": str(GS / "models" / "ids"), "beam": args.beam_gs,
                    "ensemble": args.gs_ensemble,
                    "name": "GlyphStudio · IDS" + (" ensemble" if args.gs_ensemble else "")},

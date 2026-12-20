@@ -5,6 +5,11 @@
 旧单行版 [`OpenGlyph/OpenGlyph-OCR-IDS`](https://huggingface.co/OpenGlyph/OpenGlyph-OCR-IDS)，
 基座 [`OpenGlyph/OpenGlyph-OCR-0`](https://huggingface.co/OpenGlyph/OpenGlyph-OCR-0)。
 
+> **2026-12-15 补记**：Omni 的低分不能归因于「输出词表没有笔画链」。它确实只有字符叶子
+> + 12 个标准算子（没有 `#(...)`），但 Hanzihai unencoded 的 gold 本身 90.6% 是字符级
+> （前 200 行 80%），方言上限是 0.80，而模型只到 0.17（旧报告 0.29 未复现）。见
+> [`2026-12-15-omni-vocab-ceiling.md`](./2026-12-15-omni-vocab-ceiling.md)。
+
 ## 1. 模型关系
 
 ```
