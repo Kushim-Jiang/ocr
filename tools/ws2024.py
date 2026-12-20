@@ -187,7 +187,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
     from model.tokenizer import IDSTokenizer
     from tools.eval_vs import predict, vocab_for
     from tools.grammar_decode import IdsGrammar
-    from tools.structure import Normalizer, load_rules, load_label_rules, merge_rules
+    from tools.structure import Normalizer, load_rules, load_label_rules, merge_rules, strip_context
 
     labels_dir = args.labels
     rows = [json.loads(line) for line in
@@ -270,8 +270,11 @@ def cmd_eval(args: argparse.Namespace) -> None:
     dump = []
     for r, cands in zip(rows, preds):
         pred = cands[0] if cands else ""
+        gold_clean = strip_context(r["ids"])
+        pred_clean = strip_context(pred)
         row = {"sn": r["sn"], "ref": r["ref"], "set": r["set"], "gold": r["ids"],
-               "pred": pred, "cands": cands, "exact": pred == r["ids"]}
+               "gold_clean": gold_clean,
+               "pred": pred, "cands": cands, "exact": pred_clean == gold_clean}
         for level, norm in tables.items():
             verdict = norm.same(pred, r["ids"]) if pred else False
             # ``None`` means the expansion budget ran out: the row is not a miss,
@@ -281,7 +284,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
             metrics[level]["any"] += any(norm.same(c, r["ids"]) is True for c in cands if c)
             metrics[level]["undecided"] += verdict is None
             row[f"top1_{level}"] = hit
-        row["strict"] = bool(pred) and bool(strict.same(pred, r["ids"]))
+        row["strict"] = bool(pred_clean) and bool(strict.same(pred_clean, gold_clean))
         row["top1"] = row["top1_lv0"]
         exact += row["exact"]
         per_set[r["set"]][0] += row["top1"]

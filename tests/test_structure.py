@@ -62,6 +62,18 @@ def test_unparseable_is_not_equal():
     assert same_structure("###", "木") is False
 
 
+def test_context_prefix_is_metadata():
+    """``{...}`` is an optional variant reference, not a tree node."""
+    from tools.structure import Normalizer, load_rules, strip_context
+
+    assert strip_context("{?3𠄞}⿱一一") == "⿱一一"
+    assert strip_context("⿱艹{𭥗}⿱日日") == "⿱艹⿱日日"
+    assert strip_context("⿱一土") == "⿱一土"
+    norm = Normalizer(load_rules(), ignore_suffix=True)
+    assert norm.same("⿱一一", "{?3𠄞}⿱一一") is True
+    assert norm.same("⿻丿丶", "{?1㐅}⿻丿丶") is True
+
+
 def test_forms_are_bounded_and_renderable():
     f = forms("⿰在乎")
     assert f and all(isinstance(render(x), str) for x in f)

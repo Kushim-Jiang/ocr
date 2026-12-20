@@ -49,8 +49,44 @@ from idsparser.parser import (  # noqa: E402
     IDSLeaf,
     IDSPrimitive,
     IDSRef,
+    parse_expr,
     parse_node,
 )
+
+
+def strip_context(ids: str) -> str:
+    """Remove ``{...}`` context/reference metadata from an IDS expression.
+
+    ``{...}`` is the optional expression-level context field of the IDS
+    grammar (``{一}#(T)``, ``{?0丗}⿻...``); it is database metadata about which
+    variant path an entry belongs to, not a node of the decomposition tree.
+    ``parse_node`` rejects it and the old normalizer therefore could not judge
+    a context-bearing gold string at all.  Removing the balanced spans makes
+    the tree comparable while keeping the metadata where it belongs -- outside
+    the model's target.
+    """
+    if not ids or "{" not in ids:
+        return ids
+    out: list[str] = []
+    depth = 0
+    for ch in ids:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            if depth:
+                depth -= 1
+        elif depth == 0:
+            out.append(ch)
+    return "".join(out)
+
+
+def _parse_loose(ids: str):
+    """Parse a tree while ignoring ``{...}`` context and any head suffix."""
+    text = strip_context(ids)
+    try:
+        return parse_expr(text).node
+    except Exception:  # noqa: BLE001
+        return parse_node(text)
 
 H_OPS = frozenset({"⿰", "⿲"})
 V_OPS = frozenset({"⿱", "⿳"})
@@ -149,7 +185,7 @@ class Normalizer:
     def parse(self, ids: str):
         if ids not in self._parsed:
             try:
-                self._parsed[ids] = parse_node(ids)
+                self._parsed[ids] = _parse_loose(ids)
             except Exception:  # noqa: BLE001
                 self._parsed[ids] = None
         return self._parsed[ids]
