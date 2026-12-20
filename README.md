@@ -369,6 +369,34 @@ GPU rental prices and recommendations are in
 [`docs/2026-12-19-gpu-rental.md`](docs/2026-12-19-gpu-rental.md) (4090 24G from
 ¥1.16–1.98/h; 48G/384px from ¥2.68/h; H100 is not worth it for this 30M model).
 
+### 2026-12-21 update: unencoded-row reweighting, pseudo labels, morphology TTA
+
+The 20k training rows contain only 1,242 unencoded Hanzihai examples. Repeating
+those rows 50x during the Hanzihai fine-tune, then adding pseudo-labelled
+Hanzihai book scans from the 31,497 **unlabelled entries after the first 20k**
+(with `stroke_total` and multi-model agreement as filters), raised the clean 20k
+plain score to overall 0.8330 / unencoded **0.7048** — from 0.8122 / 0.6638.
+`tools/eval_vs.py` also gained `--tta-augs`; adding two ink-thinning views
+(`MaxFilter(3)` and `MaxFilter(5)`) to the 4-scale TTA raises the final model to
+overall **0.8441** / unencoded **0.7300**.
+
+| model (20k) | overall | encoded | unencoded |
+|---|---:|---:|---:|
+| `full2_synth` (previous best) | 0.8122 | 0.9822 | 0.6638 |
+| `full2_hz_bal50` | 0.8153 | 0.9809 | 0.6707 |
+| `full2_hz_bal50_pseudoA16_B32` | **0.8330** | **0.9798** | **0.7048** |
+| `full2_hz_bal50_pseudoA16_B32` + base 4-scale TTA | 0.8427 | 0.9770 | 0.7253 |
+| **+ erode + erode2 TTA** | **0.8441** | 0.9748 | **0.7300** |
+
+The final checkpoint is `checkpoints/full2_hz_bal50_pseudoA16_B32_last.pt`; the
+pseudo-label construction, weight sweeps, TTA morphology experiments and negative
+results (higher resolution, `data_compose_chars`, book/erosion training, C/D
+pseudo tiers, erode4) are in
+[`docs/2026-12-21-round2-optimization.md`](docs/2026-12-21-round2-optimization.md).
+The same 20k-selection caveat applies: the test labels were not trained on, but
+the 20k set was used repeatedly for model/TTA selection. On the common 16k subset
+the final TTA unencoded score is 0.7239 against GlyphStudio's 0.7859.
+
 ## Judging a checkpoint
 
 Three checks are needed before comparing a result with anyone else's, because

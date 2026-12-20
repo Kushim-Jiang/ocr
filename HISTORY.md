@@ -3591,3 +3591,30 @@ embedding，而是在 cross-attention 上给「当前 token 所属盒子之外�
 3. 工具更新：`tools/build_hf_release.py` 支持 `--ckpt/--vocab/--out/--version/
    --metrics-file/--output-language`，`tools/push_to_hf.py` 支持 `--src/--tag`。
    上传时 `HF_HUB_DISABLE_XET=1`（本机代理下 Xet 上传会挂起；普通 LFS 约 18 分钟）。
+
+## 5.52 2026-12-21：Hanzihai unencoded 上采样、伪标签与形态学 TTA
+
+完整报告：[`docs/2026-12-21-round2-optimization.md`](docs/2026-12-21-round2-optimization.md)
+
+1. **unencoded 行上采样**：Hanzihai 20k 之后只有 1,242 行 unencoded；从
+   `full2_hz2` fine-tune 时重复 50 倍（`labels_v2_hz_bal50`），plain unencoded
+   0.6613 → **0.6707**；10/30/100 倍分别为 0.6661/0.6692/0.6673。
+2. **31,497 张无标签书影的伪标签**：候选都来自 Hanzihai 第 20k 条之后；
+   `stroke_total` 精确匹配 + 三个模型 top-1 一致的 A 层 21,352 张，测试上
+   unencoded 精度约 90.3%；精确 stroke 但 A 之外的 B 层 3,342 张（更噪）在
+   加入后反而明显提升。从 `full2_hz_bal50` 出发把 A 重复 16 倍、B 重复 16/32
+   倍训练，unencoded 依次 **0.6879（A16）→ 0.6971（A16+B8）→ 0.7017
+   （A16+B16）→ 0.7048（A16+B32）**；低精度的 C/D 层变差，未采用。
+3. **最终 plain**：`full2_hz_bal50_pseudoA16_B32_last.pt`：20k overall
+   **0.8330**、encoded 0.9798、unencoded **0.7048**；上一轮最佳 full2_synth
+   为 0.8122 / 0.6638。
+4. **形态学 TTA**：`tools/eval_vs.py` 新增 `--tta-augs`，把 `erode`
+   (`MaxFilter(3)`) 与 `erode2` (`MaxFilter(5)`) 两个打薄墨迹视图并入 4-scale
+   概率平均。B32 20k：plain 0.8330 → base 4-scale TTA **0.8427** →
+   base+erode+erode2 **0.8441**；unencoded 0.7048 → 0.7253 → **0.7300**。
+   共同 16k 子集 unencoded 0.7239（GS 0.7859，差距从 ~9.4 缩到 ~6.2）。
+5. **负结果**：`data_compose_chars` 直接 fine-tune 崩到 0.7253/0.5255；
+   288/320/384 px 推理都更差；`--book-aug`/预打薄训练、C/D 伪标签层、erode4、
+   dilate、重复加权 eroded 视图、与上一版的 soup 均不优。
+6. **口径**：20k 测试图像/标签从未进训练或伪标签；但 20k 被反复用于选
+   balancing/伪标签权重/TTA，仍应视为开发集结果，而非独立测试。
