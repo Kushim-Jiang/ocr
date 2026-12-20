@@ -1136,6 +1136,7 @@ def _teacher_forced_seq_acc(model, loader, tok, device, limit: int = 0) -> tuple
     return ok / max(1, total), tok_ok / max(1, tok_all)
 
 
+@torch.no_grad()
 def eval_split(
     model,
     loader,
@@ -1522,6 +1523,11 @@ def main() -> None:
                          "has seen the holdout characters would score) under our own protocol. "
                          "GlyphStudio is an independent system and whether it saw them is "
                          "unknown, so the resulting number is a bound, not a reproduction")
+    ap.add_argument("--all-chars", action="store_true",
+                    help="train on every character in the labels, Ext J included, and on mix rows "
+                         "regardless of their `composed` character. This is for the full-data "
+                         "run: it gives up the Ext J zero-shot protocol, so pair it with an "
+                         "independent holdout such as WS2024 instead of labels_extj.jsonl")
     ap.add_argument("--mix-rows", type=int, default=0,
                     help="how many rows to keep from --mix-labels (0 = all). Sampling is seeded, so "
                          "two runs that name the same number see the same subset")
@@ -1585,6 +1591,11 @@ def main() -> None:
                          "vocabulary and the checkpoint would not load")
     ap.add_argument("--len-alpha", type=float, default=0.0,
                     help="length normalisation exponent when choosing between finished IDS")
+    ap.add_argument("--skip-eval", action="store_true",
+                    help="train and save checkpoints but do not run the beam-search evaluation "
+                         "inside the loop. The pre-evaluation checkpoint is still written after "
+                         "every epoch, so memory-constrained or shared-GPU runs can evaluate "
+                         "separately (tools/ws2024.py or tools/eval_vs.py) when the card is free")
     args = ap.parse_args()
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -1625,7 +1636,12 @@ def main() -> None:
 
     rows = [json.loads(ln) for ln in (root / args.labels).read_text(encoding="utf-8").splitlines() if ln]
     # The whole point is generalisation to Ext J: keep it out of training entirely.
-    train_rows = [e for e in rows if e.get("ids") and e.get("composed") and not is_extj(e["composed"])]
+    # ``--all-chars`` drops that hold-out because the full-data run trains on all
+    # known characters; it must then be judged on an independent inventory.
+    if args.all_chars:
+        train_rows = [e for e in rows if e.get("ids") and e.get("composed")]
+    else:
+        train_rows = [e for e in rows if e.get("ids") and e.get("composed") and not is_extj(e["composed"])]
     random.Random(args.seed).shuffle(train_rows)
     if args.max_train:
         train_rows = train_rows[: args.max_train]
@@ -1657,7 +1673,8 @@ def main() -> None:
         # are not evidence that it trained on these characters.
         pool_rows = [
             e for e in pool_rows
-            if e.get("ids") and (args.allow_extj_mix or not is_extj(e.get("composed") or ""))
+            if e.get("ids") and (args.all_chars or args.allow_extj_mix
+                                or not is_extj(e.get("composed") or ""))
         ]
         random.Random(args.seed + 1).shuffle(pool_rows)
         mix_rows = pool_rows[: args.mix_rows] if args.mix_rows else pool_rows
@@ -2062,7 +2079,7 @@ def main() -> None:
                 flush=True,
             )
 
-        if epoch % args.eval_every == 0 or epoch == args.epochs:
+        if (epoch % args.eval_every == 0 or epoch == args.epochs) and not args.skip_eval:
             model.eval()
             # Seen images first: until this moves off zero the model has not even
             # fit the training set, so Ext J cannot mean anything yet.
