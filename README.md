@@ -298,6 +298,77 @@ task is unseen *arrangements*, and `tools/gen_compose_nested.py` renders real tr
 flat two-part compositions. Full analysis:
 [`docs/2026-11-17-exceeding-report.md`](docs/2026-11-17-exceeding-report.md) §6.7.
 
+### Full-data training (2026-12-19)
+
+The code-chart corpus only covers CJK Basic .. Ext I; the book scans and glyph
+tables under `D:\AtomGit` add the rest. `tools/build_yedict_full.py` pairs every
+sprite row with its IDS from `yedict-data/char` (falling back to the compact
+labels and `ids_lv1`) and writes **717,121** images (701,122 after holding out
+the historical Hanzihai 16k rows) in 11 groups: Unihan/Kangxi/Tongyong/Bafu,
+CNS / private W/P/N / Z, Hanzihai, 字海 1.0 and 1.1. The compact vocabulary grows
+4,275 → 10,737 and `compactPseudoFilt_best` is resized to `temp/gen/full_init.pt`.
+`tools/train_gen.py --all-chars` stops excluding Ext J and trains on everything;
+`--skip-eval` defers beam evaluation on a shared GPU.
+
+```powershell
+.venv\Scripts\python.exe tools\build_yedict_full.py --out D:\ocr_full\yedict_all
+.venv\Scripts\python.exe -m tools.train_gen --data-root data_codecharts `
+  --labels labels_rec.jsonl --mix-labels D:\ocr_full\yedict_all\labels_no_hz16k.jsonl `
+  --extra-images D:\ocr_full\yedict_all,data_ws2024 `
+  --holdout-labels D:\Github\ocr\data_ws2024\labels.jsonl `
+  --vocab temp/gen/full_vocab.txt --init-from temp/gen/full_init.pt `
+  --image-size 224 --patch-size 16 --enc-vit --dec-depth 3 --batch-size 24 `
+  --lr 1e-5 --epochs 1 --all-chars --skip-eval --run-name full1
+```
+
+Data audit, per-group counts and the `full1` run are in
+[`docs/2026-12-19-full-data-training.md`](docs/2026-12-19-full-data-training.md).
+First result (`full1`, 1 epoch, 56 min on the 4060 Ti): Hanzihai 16k row-held-out
+overall **0.7777** (encoded 0.9772, unencoded **0.6347**, up from compactPseudoFilt's
+0.7657 / 0.6142) and WS2024 full-set vs_ids **0.9382** (up from compactStruct's
+0.9341). **Exposure caveat**: 1,408/4,565 WS2024 distinct IDS strings (30.8%) and
+2,263/15,864 Hanzihai-16k strings now appear in the new training labels, so these
+are no longer strict zero-shot numbers. Ext J is now inside training, so the old
+Ext J holdout is retired.
+
+A second run, `full_all` (`checkpoints/full_all_last.pt`), uses all 717,121 rows
+(including Hanzihai 16k): 46 min, train loss 0.1383, WS2024 vs_ids **0.9418**,
+Hanzihai 16k in-domain 0.8009 / unencoded 0.6739. Use `full_all` as the production
+model and `full1` when a held-out Hanzihai number is required.
+
+### 2026-12-20 update: context-free ruler, Hanzihai 20k, `full2_synth`
+
+The 13 UNK / 8 grammar-reject rows found in the 16k audit were a pipeline bug, not a
+data ceiling: Hanzihai training labels used `labels_rec` while the gold used yedict
+`i`, and 8 gold labels carried `{...}` context metadata that the tokenizer dropped.
+The fix is to treat `{}` as metadata everywhere: `tools/structure.py` strips context
+before parsing, `tools/ws2024.py` computes exact/strict on context-free strings, and
+`tools/build_yedict_v2.py` rebuilds the labels with context stripped, Hanzihai gold
+aligned, and 377 abnormal labels filtered (vocab 10,752, clean init from
+`compactStruct_best`). `tools/build_hanzihai_set.py` builds the new first-20,000-row
+test set; all 20k labels are context-free parseable and have no UNK.
+
+The best clean model is `checkpoints/full2_synth_last.pt`:
+
+| model | 20k overall | encoded | unencoded |
+|---|---:|---:|---:|
+| `full2` (1 epoch, clean) | 0.7955 | 0.9810 | 0.6336 |
+| `full2_hz2` (Hanzihai-train fine-tune) | 0.8107 | 0.9820 | 0.6613 |
+| `full2_synth` (+ synthetic structure) | 0.8122 | 0.9822 | 0.6638 |
+| **`full2_synth` + 4-scale TTA + LA 2.5** | **0.8283** | **0.9806** | **0.6954** |
+
+Full details and all failed/negative experiments are in
+[`docs/2026-12-20-20k-clean-and-optimization.md`](docs/2026-12-20-20k-clean-and-optimization.md).
+
+The same release is published on Hugging Face as
+[`Kushim-Jiang/ids-ocr`](https://huggingface.co/Kushim-Jiang/ids-ocr) tag `v1.1`
+(commit `6f8f807`); tag `v1.0` preserves the older `vitnest2` stroke-level model.
+Rebuild the package with `tools/build_hf_release.py --ckpt checkpoints/full2_synth_last.pt`
+`--vocab temp/gen/full2_vocab.txt --out dist/hf-v1.1 --version 1.1`.
+GPU rental prices and recommendations are in
+[`docs/2026-12-19-gpu-rental.md`](docs/2026-12-19-gpu-rental.md) (4090 24G from
+¥1.16–1.98/h; 48G/384px from ¥2.68/h; H100 is not worth it for this 30M model).
+
 ## Judging a checkpoint
 
 Three checks are needed before comparing a result with anyone else's, because
@@ -451,6 +522,9 @@ ocr/
 │   ├── open_vocab_probe.py   # does it describe glyphs that are not characters?
 │   ├── gen_font_glyphs.py    # style-diversity corpus from real typefaces
 │   ├── gen_compose.py        # counterfactual arrangements (not characters)
+│   ├── build_yedict_full.py  # full image→IDS corpus from D:\AtomGit
+│   ├── build_yedict_v2.py    # context-free, gold-aligned, filtered v2 corpus
+│   ├── build_hanzihai_set.py # first-N Hanzihai book-scan test set
 │   ├── font_audit.py         # per-font weight audit before mixing
 │   ├── ws2024.py             # zero-shot inventory: IRG WS2024 build + eval
 │   ├── ws2024_systems.py     # the same rows through every external system

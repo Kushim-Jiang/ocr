@@ -3516,3 +3516,78 @@ embedding，而是在 cross-attention 上给「当前 token 所属盒子之外�
 所以下一步的架构方向应当是**多尺度 memory**（唯一还没试过的「看清细节」手段），
 而不是继续在「位置先验」上做文章。这也把租卡的价值限定得更清楚：租卡是为了
 **更公平的容量测试 + 384 px 多尺度**，不是为了再试几何先验。
+
+## 5.49 2026-12-19：训练集扩大到全部 yedict 图—IDS 配对，`full1` 开跑
+
+完整报告：[`docs/2026-12-19-full-data-training.md`](docs/2026-12-19-full-data-training.md)
+
+1. **数据盘点**：`D:\AtomGit` 下能配对出 IDS 的图共 **717,121** 张：
+   sprites_u 255,715 / kx 48,608 / tg 8,107 / bf 2,500 / t 88,455 / w 79,726 /
+   p 4,772 / n 2,857 / open-data hanzihai 70,961 / zh1.0 77,709 / zh1.1 77,711。
+   标签用 `data_codecharts/labels_rec.jsonl`，没有时回退到 `char.i`、`i0/i1` 或
+   `ids_lv1`；新词表 4,275 → **10,737**（+6,384 字符、+58 primitive、+20 参数）。
+   图像切到 `D:\ocr_full\yedict_all`（1.84 GB），工具 `tools/build_yedict_full.py`。
+2. **训练**：`--all-chars` 加入 Ext J，`--skip-eval` 给共享显卡；`full1` 从扩容的
+   `compactPseudoFilt_best` 热启，base 267,368 + mix 701,122（暂时保留 Hanzihai
+   16k 不训练），batch 24、lr 1e-5、bf16，1 epoch / 40,019 step / 56 分钟，
+   loss 0.2324 → 0.1530。checkpoint：`checkpoints/full1_last.pt`。
+3. **结果**：Hanzihai 16k overall **0.7777**（encoded 0.9772 / unencoded
+   **0.6347**），比 compactPseudoFilt 的 0.7657 / 0.6142 高 +1.2 / +2.1；
+   WS2024 全集 vs_ids **0.9382**（compactStruct 0.9341）。unencoded 离 GS 的
+   0.784 仍差 14.9 点，但方向正确。**新增证据：标签串曝光**——WS2024 有
+   1,408/4,565 个 distinct IDS 串、Hanzihai 16k 有 2,263/15,864 个串已出现在
+   新训练标签中（旧 labels_rec 分别 0 / 37），所以两者都不再是严格 zero-shot。
+3b. **`full_all`**：用全部 717,121 行再训 1 epoch（含 Hanzihai 16k），40,686
+   step / 2,771 s，loss 0.1383，checkpoint `checkpoints/full_all_last.pt`；
+   WS2024 0.9418、Hanzihai 16k in-domain 0.8009（unencoded 0.6739，非 held-out）。
+   生产用 `full_all`，需要 held-out 数字时用 `full1`。
+4. **评测坑**：`predict`/`eval_split` 缺 `no_grad` 且 Windows 上 beam 解码的
+   caching allocator reserved 会随 batch 涨到 16–21 GiB；已加 `no_grad` + 每 8 个
+   batch `empty_cache()`，4,000 行 reserved 从 15.9 → 0.56 GiB。
+5. **算力调研**：完整价格/推荐见 [`docs/2026-12-19-gpu-rental.md`](docs/2026-12-19-gpu-rental.md)。
+   当前 30M/224px 模型本地 4060 Ti 1 epoch 56 分钟；云 4090 约 ¥1.16–1.98/h，
+   384px/ViT-B 用 48G 约 ¥2.68–4.98/h；本项目不需要 H100。
+
+## 5.50 2026-12-20：`{}` pipeline 修复、Hanzihai 20k 测试集与干净 full2 优化
+
+完整报告：[`docs/2026-12-20-20k-clean-and-optimization.md`](docs/2026-12-20-20k-clean-and-optimization.md)
+
+1. **承认并修掉 pipeline bug**：之前“13 UNK / 8 grammar-reject”不是数据上限，而是
+   我们把 Hanzihai 的训练标签用了 `labels_rec` 分解而评测 gold 用 yedict `i`
+   （16k 中 6,633 行不一致），且 tokenizer 把 `{...}` context 当 ASCII 丢掉。方案：
+   训练和评判都忽略 `{}`；`tools/structure.py` 新增 `strip_context`，`ws2024.py`
+   exact/strict 用 context-free；`tests/test_structure.py` 加回归测试。注意不能把
+   `ids_lv0` 的 context 规则纳入展开表（会让 StructureLimit 爆炸，WS2024 0.9382→
+   0.8370）；已回退。
+2. **新 20k 测试集**：`tools/build_hanzihai_set.py` 构建前 20,000 条，9,321 encoded
+   + 10,679 unencoded；全部有 yedict `i`，去 context 后 0 UNK / 0 grammar-invalid
+   / Normalizer 全可解析；与旧 16k 重叠的 15,999 条标签一致。
+3. **v2 训练集**：`tools/build_yedict_v2.py` 去 context、Hanzihai 行优先 gold `i`、
+   过滤 377 条异常（grammar 209 / abnormal_marker 140 / incomplete 28），词表
+   **10,752**，用不含 Hanzihai 的 `compactStruct_best` 热启；`labels_v2_no_hz20k`
+   696,744 行。
+4. **干净 full2**：1 epoch / 39,837 step / 2,844 s / loss 0.1483；20k 上 overall
+   **0.7955**、encoded 0.9810、unencoded 0.6336。
+5. **优化过程**：Hanzihai 训练行 fine-tune 是最大增益（unencoded → 0.6606；
+   2 epoch 0.6613）；再加 synthetic 结构数据（compose_struct+compose_book）
+   → **full2_synth plain 0.8122 / 0.6638**；2 epoch、target、unencoded 混入、
+   伪标签、追加 synthetic、再 Hanzihai 都变差（详见报告）。
+6. **TTA+LA**：4-scale zoom-out 0.8/0.85/0.9/0.95 + `len-alpha 2.5`：
+   20k **overall 0.8283、encoded 0.9806、unencoded 0.6954、any@5 0.8975**；
+   模型 `checkpoints/full2_synth_last.pt`（vocab `full2_synth_vocab.txt`）。
+   仍低于 GS 的 unencoded 0.7859（16k）约 9 点，但比旧 full1 的 0.6348 高约 6 点。
+
+## 5.51 2026-12-20：Hugging Face v1.1 发布
+
+1. 将 `full2_synth_last.pt` 打包为自包含的 HF release：`model.safetensors`
+   （122,153,912 bytes，LFS sha256 `1210cd79…eeb58`）、`config.json`（10,752
+   vocab、30.5 M 参数配置）、`vocab.txt`、`metrics.json`、`README.md`、`LICENSE`；
+   本地目录 `dist/hf-v1.1`。
+2. 发布到 [`Kushim-Jiang/ids-ocr`](https://huggingface.co/Kushim-Jiang/ids-ocr)：
+   - `v1.0` tag 指向原来的 `vitnest2`（commit `819e433`）；
+   - main 更新为 v1.1（commit `6f8f807`），并创建 `v1.1` tag；
+   - 远端 `model.safetensors` 的 LFS sha256 与本地一致，config/README/vocab
+     逐字节一致。
+3. 工具更新：`tools/build_hf_release.py` 支持 `--ckpt/--vocab/--out/--version/
+   --metrics-file/--output-language`，`tools/push_to_hf.py` 支持 `--src/--tag`。
+   上传时 `HF_HUB_DISABLE_XET=1`（本机代理下 Xet 上传会挂起；普通 LFS 约 18 分钟）。
