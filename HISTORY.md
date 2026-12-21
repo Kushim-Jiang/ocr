@@ -3618,3 +3618,15 @@ embedding，而是在 cross-attention 上给「当前 token 所属盒子之外�
    dilate、重复加权 eroded 视图、与上一版的 soup 均不优。
 6. **口径**：20k 测试图像/标签从未进训练或伪标签；但 20k 被反复用于选
    balancing/伪标签权重/TTA，仍应视为开发集结果，而非独立测试。
+
+## 5.53 2026-12-21：Hugging Face v1.1 (1221) 发布
+
+- 用最终 `full2_hz_bal50_pseudoA16_B32_last.pt` 打包 `dist/hf-v1.1-1221`：
+  `model.safetensors`（122,154,168 bytes，LFS sha256 `f06a2030…fb1d90`）、
+  `config.json`、`vocab.txt`、`metrics.json`、`README.md`、`LICENSE`。
+- 上传至 <https://huggingface.co/Kushim-Jiang/ids-ocr>，main commit
+  `fde6d75f36c3d81a3a4fcb81491ed0be137ed4e1`，新 tag **`v1.1-1221`**；
+  旧 `v1.1`（12-20 `full2_synth`）与 `v1.0`（`vitnest2`）保留。
+- 远端 model 的 LFS sha256 与本地一致，config/README/vocab/metrics 逐字节一致。
+- 本机直连 Hugging Face 超时，上传使用 `HTTPS_PROXY=http://127.0.0.1:7897`
+  + `HF_HUB_DISABLE_XET=1`；`hf-mirror.com` 可读取/校验。

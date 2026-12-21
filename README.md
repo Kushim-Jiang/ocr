@@ -397,6 +397,10 @@ The same 20k-selection caveat applies: the test labels were not trained on, but
 the 20k set was used repeatedly for model/TTA selection. On the common 16k subset
 the final TTA unencoded score is 0.7239 against GlyphStudio's 0.7859.
 
+The 1221 refresh is published on Hugging Face as tag `v1.1-1221` (main commit
+`fde6d75`): <https://huggingface.co/Kushim-Jiang/ids-ocr>. Tags `v1.1` (the
+2026-12-20 `full2_synth`) and `v1.0` (`vitnest2`) remain available.
+
 ## Judging a checkpoint
 
 Three checks are needed before comparing a result with anyone else's, because

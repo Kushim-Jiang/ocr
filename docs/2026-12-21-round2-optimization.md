@@ -191,6 +191,21 @@ $venv = ".venv\Scripts\python.exe"
 数据构建/伪标签筛选脚本在 `temp/` 的临时脚本中有完整记录；主要新推理开关在
 `tools/eval_vs.py`、`tools/ws2024.py`。
 
+## 8. Hugging Face v1.1 (1221) 发布
+
+- 仓库：<https://huggingface.co/Kushim-Jiang/ids-ocr>
+- main commit：`fde6d75f36c3d81a3a4fcb81491ed0be137ed4e1`；新 tag：
+  **`v1.1-1221`**。旧的 `v1.1`（2026-12-20 `full2_synth`）与 `v1.0`
+  （`vitnest2`）tag 保留不动。
+- 发布目录：`dist/hf-v1.1-1221`；文件：`model.safetensors`
+  （122,154,168 bytes，LFS sha256 `f06a2030879254775f3fa549acc9c2d87a175728e8a7b6d426d7c58c67fb1d90`）,
+  `config.json`、`vocab.txt`、`metrics.json`、`README.md`、`LICENSE`。
+- 远端 `model.safetensors` 的 LFS sha256 与本地一致，config/README/vocab/
+  metrics 逐字节一致。
+- 上传时 Hugging Face direct 在本机不可达，改用本地代理
+  `HTTPS_PROXY=http://127.0.0.1:7897`，并设置 `HF_HUB_DISABLE_XET=1`；
+  `hf-mirror.com` 可用于读取/校验。
+
 本轮关键中间文件（均在本地，未进 git）：
 
 - 候选清单：`temp/hz_pseudo_eval/labels.jsonl`（31,497 行，sn→ziid）；
