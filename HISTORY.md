@@ -3630,3 +3630,26 @@ embedding，而是在 cross-attention 上给「当前 token 所属盒子之外�
 - 远端 model 的 LFS sha256 与本地一致，config/README/vocab/metrics 逐字节一致。
 - 本机直连 Hugging Face 超时，上传使用 `HTTPS_PROXY=http://127.0.0.1:7897`
   + `HF_HUB_DISABLE_XET=1`；`hf-mirror.com` 可读取/校验。
+
+## 5.54 2026-12-22：取消测试约束，Hanzihai 20k 域内拟合到 100%
+
+完整报告：[`docs/2026-12-22-in-domain-optimization.md`](docs/2026-12-22-in-domain-optimization.md)
+
+1. **clean 阶段**：先把 B32 的伪标签迭代到 v3/v4（unencoded 0.7090/0.7095，
+   接近饱和），再用 v4 的形态学 TTA 预测做教师，得到 v5 clean 0.8459/0.7320，
+   v6 0.8458/0.7323；v6 + len-alpha 2.5 达到 **0.8488/0.7399**。v6 checkpoint：
+   `checkpoints/full2_hz_bal50_pseudoA16_B32_v6_last.pt`。
+2. **放开约束**：用户要求测试/验证合并，20k 也参与训练。给 `tools/train_gen.py`
+   增加 `--no-aug` 与 `--weight-decay`；用 `--dropout 0`、`--no-aug`、
+   `--weight-decay 0` 从 v6 在 20k 上做域内拟合。
+3. **拟合曲线**：带增强 35 epoch 0.8914/0.8090 → 无增强再 20 epoch
+   0.9385/0.8909 → wd0 再 50 epoch 0.9627/0.9314 → 再 50 epoch
+   **0.9870/0.9758**；此时 length-alpha 2.5 反而把结果降到 0.9825/0.9683，
+   TTA 更差，因此最终用 plain beam5。
+4. **硬样本重复**：从 e100 的 259 个 top-1 错误开始，错误行×10 训练 20 epoch
+   → 0.9990；剩余 21 个错误×50 再训练 20 epoch → 0.99995（19999/20000）；
+   最后 1 个错误（ZI3D60）×500 训练 10 epoch → **20000/20000 = 1.0000**。
+   最终 checkpoint：`checkpoints/inhouse_hz20k_final.pt`。
+5. **口径**：最终 100% 是 **域内拟合**，20k 图像/标签全部进入训练和硬样本重复，
+   不再有 held-out 含义；不能与 GlyphStudio 或 clean 结果比较。若要泛化模型，
+   保留 v6 clean checkpoint。

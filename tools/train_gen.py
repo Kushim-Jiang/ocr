@@ -1432,6 +1432,8 @@ def main() -> None:
     ap.add_argument("--dec-depth", type=int, default=4)
     ap.add_argument("--num-heads", type=int, default=8)
     ap.add_argument("--dropout", type=float, default=0.1)
+    ap.add_argument("--weight-decay", type=float, default=1e-4,
+                    help="AdamW weight decay (use 0 for in-domain fitting/memorisation runs)")
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--epochs", type=int, default=8)
@@ -1504,6 +1506,9 @@ def main() -> None:
                     help="woodblock/scan degradations (ink bleed, erosion, low-res, noise, JPEG)")
     ap.add_argument("--blur-hi", type=float, default=1.2,
                     help="upper sigma of the training Gaussian blur (raise for blurry inputs)")
+    ap.add_argument("--no-aug", action="store_true",
+                    help="disable all training-time image augmentation (use the eval resize path); "
+                         "for in-domain fitting when the evaluation images themselves are trained on")
     ap.add_argument("--embed-scale", type=float, default=1.0,
                     help="multiply token embeddings by this before the decoder "
                          "(GS uses sqrt(dim)=16; our from-scratch models use 1)")
@@ -1745,7 +1750,8 @@ def main() -> None:
     # is supervised through the same equivalence machinery as a whole glyph.  The
     # evaluation datasets keep the unexpanded rows: they must score whole glyphs.
     train_fit_rows = expand_crop_rows(train_rows, tok, args.max_seq_len, args.crop_aug)
-    train_ds = GlyphDS(train_fit_rows, img_dirs, tok, args.image_size, args.max_seq_len, True,
+    train_ds = GlyphDS(train_fit_rows, img_dirs, tok, args.image_size, args.max_seq_len,
+                       not args.no_aug,
                        stroke_jitter=args.stroke_jitter, with_bbox=args.bbox,
                        scale_lo=args.scale_lo, scale_hi=args.scale_hi,
                        gs_normalize=args.gs_normalize, blur_hi=args.blur_hi,
@@ -1876,7 +1882,7 @@ def main() -> None:
         print(f"initialised {n} tensors from {args.init_from}; optimiser/scheduler/epoch are fresh",
               flush=True)
 
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     total_steps = args.epochs * len(train_loader)
     def lr_at(step: int) -> float:
         warm = 500

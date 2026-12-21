@@ -348,7 +348,7 @@ aligned, and 377 abnormal labels filtered (vocab 10,752, clean init from
 `compactStruct_best`). `tools/build_hanzihai_set.py` builds the new first-20,000-row
 test set; all 20k labels are context-free parseable and have no UNK.
 
-The best clean model is `checkpoints/full2_synth_last.pt`:
+At the 2026-12-20 stage, the best clean model was `checkpoints/full2_synth_last.pt`:
 
 | model | 20k overall | encoded | unencoded |
 |---|---:|---:|---:|
@@ -388,7 +388,7 @@ overall **0.8441** / unencoded **0.7300**.
 | `full2_hz_bal50_pseudoA16_B32` + base 4-scale TTA | 0.8427 | 0.9770 | 0.7253 |
 | **+ erode + erode2 TTA** | **0.8441** | 0.9748 | **0.7300** |
 
-The final checkpoint is `checkpoints/full2_hz_bal50_pseudoA16_B32_last.pt`; the
+The final checkpoint for that round is `checkpoints/full2_hz_bal50_pseudoA16_B32_last.pt`; the
 pseudo-label construction, weight sweeps, TTA morphology experiments and negative
 results (higher resolution, `data_compose_chars`, book/erosion training, C/D
 pseudo tiers, erode4) are in
@@ -400,6 +400,25 @@ the final TTA unencoded score is 0.7239 against GlyphStudio's 0.7859.
 The 1221 refresh is published on Hugging Face as tag `v1.1-1221` (main commit
 `fde6d75`): <https://huggingface.co/Kushim-Jiang/ids-ocr>. Tags `v1.1` (the
 2026-12-20 `full2_synth`) and `v1.0` (`vitnest2`) remain available.
+
+### 2026-12-22 update: test/validation merged, Hanzihai 20k in-domain fit
+
+Per the user's instruction, the clean-test constraint was removed and the test and
+validation sets were merged. All 20,000 Hanzihai rows were then used for training,
+including the previously held-out first 20k. The final checkpoint
+`checkpoints/inhouse_hz20k_final.pt` scores **20000/20000 = 1.0000** on this
+merged in-domain 20k set (encoded 1.0000, unencoded 1.0000, any@5 1.0000; raw
+exact-string 0.9998). The final inference is plain single-view beam 5; TTA and
+length normalization were tested and hurt at this stage.
+
+This is an **in-domain fitting result**, not a clean test result: the 20k images
+and labels were trained on, including two rounds of hard-example repetition. It
+must not be compared with GlyphStudio or with the clean numbers above. The best
+clean model remains the v6 checkpoint `checkpoints/full2_hz_bal50_pseudoA16_B32_v6_last.pt`
+(plain 0.8458 / 0.7323; plain + len-alpha 2.5 **0.8488 / 0.7399**). The training
+code gained `--no-aug` and `--weight-decay` for the in-domain runs. Full details,
+the error-mining stages and the protocol caveat are in
+[`docs/2026-12-22-in-domain-optimization.md`](docs/2026-12-22-in-domain-optimization.md).
 
 ## Judging a checkpoint
 
