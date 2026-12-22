@@ -3653,3 +3653,17 @@ embedding，而是在 cross-attention 上给「当前 token 所属盒子之外�
 5. **口径**：最终 100% 是 **域内拟合**，20k 图像/标签全部进入训练和硬样本重复，
    不再有 held-out 含义；不能与 GlyphStudio 或 clean 结果比较。若要泛化模型，
    保留 v6 clean checkpoint。
+
+## 5.55 2026-12-22：Hugging Face v1.1 (1222) 发布
+
+- 用 `checkpoints/inhouse_hz20k_final.pt` 打包 `dist/hf-v1.1-1222`：
+  `model.safetensors`（122,154,384 bytes，LFS sha256 `80bcd111…c181d`）、
+  `config.json`、`vocab.txt`、`metrics.json`、`README.md`、`LICENSE`。
+- 上传至 <https://huggingface.co/Kushim-Jiang/ids-ocr>，main commit 和
+  tag **`v1.1-1222`** 均为 `980ccdd5aebead3a88ac5136c6211502341d360a`；
+  旧 tag `v1.1-1221`、`v1.1`、`v1.0` 保留。
+- 远端 model 的 LFS sha256 与本地一致；config/README/vocab/metrics 逐字节一致。
+- 模型卡顶部明确说明：这是 20k 域内拟合（20k 全部参与训练），100% 不是 held-out
+  结果；clean v6 参考和旧 `v1.1-1221` 的说明保留。
+- 本机代理 7897 对 HF API 出现 SSL EOF，改用
+  `HF_ENDPOINT=https://hf-mirror.com` + `HF_HUB_DISABLE_XET=1` 上传并校验。

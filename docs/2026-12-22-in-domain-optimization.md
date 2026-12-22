@@ -114,3 +114,19 @@ length normalization 反而开始伤分（0.9825），因此最终推理不使�
   应使用 v6 clean checkpoint。
 - 硬样本重复只使用最终候选模型在 20k 上的 top-1 错误；所有训练和评估都在同一组
   合并后的 20k 上完成。
+
+## 6. Hugging Face v1.1 (1222) 发布
+
+- 仓库：<https://huggingface.co/Kushim-Jiang/ids-ocr>
+- main commit / tag `v1.1-1222`：`980ccdd5aebead3a88ac5136c6211502341d360a`；
+  旧 tag `v1.1-1221`（clean B32）、`v1.1`（2026-12-20）、`v1.0` 保留不动。
+- 发布目录：`dist/hf-v1.1-1222`；文件：`model.safetensors`
+  （122,154,384 bytes，LFS sha256
+  `80bcd11139f480e2f1744986b3a4b805021bad288c8cbbe3b2ffc423e28c181d`）、
+  `config.json`、`vocab.txt`、`metrics.json`、`README.md`、`LICENSE`。
+- 远端 model 的 LFS sha256 与本地一致，config/README/vocab/metrics 逐字节一致；
+  `v1.1-1222` 指向最终 commit。
+- 模型卡顶部明确标注：**这是 Hanzihai 20k 域内拟合模型（20k 全部参与训练），
+  100% 不是 held-out 结果**，并保留 clean v6 参考与旧 `v1.1-1221` 的说明。
+- 本机代理 7897 对 Hugging Face API/LFS 出现 SSL EOF；这次改用
+  `HF_ENDPOINT=https://hf-mirror.com` + `HF_HUB_DISABLE_XET=1` 完成上传和校验。

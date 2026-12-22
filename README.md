@@ -420,6 +420,11 @@ code gained `--no-aug` and `--weight-decay` for the in-domain runs. Full details
 the error-mining stages and the protocol caveat are in
 [`docs/2026-12-22-in-domain-optimization.md`](docs/2026-12-22-in-domain-optimization.md).
 
+This in-domain model is published on Hugging Face as tag `v1.1-1222` (main commit
+`980ccdd5`): <https://huggingface.co/Kushim-Jiang/ids-ocr>. The model card states
+prominently that the 100% score is an in-domain result and that `v1.1-1221` is
+the previous clean release; tags `v1.1` and `v1.0` remain available.
+
 ## Judging a checkpoint
 
 Three checks are needed before comparing a result with anyone else's, because
