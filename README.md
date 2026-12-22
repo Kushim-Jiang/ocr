@@ -425,6 +425,15 @@ This in-domain model is published on Hugging Face as tag `v1.1-1222` (main commi
 prominently that the 100% score is an in-domain result and that `v1.1-1221` is
 the previous clean release; tags `v1.1` and `v1.0` remain available.
 
+Cross-dataset checks show the cost of the in-domain fit: WS2024 top-1 is 0.8487
+for v1.1-1222, versus 0.9472 for v1.1/v1.1-1221 and 0.8126 for v1.0; Ext J
+`vs_char` is 0.8554 versus 0.9535 for v1.1-1221 and 0.9344 for v1.0 (v1.1+
+already train on Ext J and use a different output dialect). Hanzihai 20k v1.0
+scores 0.7171/0.5840 overall/unencoded; v1.1 and v1.1-1221 clean scores are
+0.8122/0.6638 and 0.8330/0.7048. Use v1.1-1221 (or clean v6) for generalization,
+and v1.1-1222 only for the fixed Hanzihai 20k target. Details, counts and
+reproduction files: [`docs/2026-12-22-cross-dataset-eval.md`](docs/2026-12-22-cross-dataset-eval.md).
+
 ## Judging a checkpoint
 
 Three checks are needed before comparing a result with anyone else's, because
