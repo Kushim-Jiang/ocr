@@ -434,6 +434,21 @@ scores 0.7171/0.5840 overall/unencoded; v1.1 and v1.1-1221 clean scores are
 and v1.1-1222 only for the fixed Hanzihai 20k target. Details, counts and
 reproduction files: [`docs/2026-12-22-cross-dataset-eval.md`](docs/2026-12-22-cross-dataset-eval.md).
 
+**Later on 2026-12-22: balanced all-datasets replacement.** After the cross-dataset
+review the user clarified that the goal was not 100% Hanzihai but high performance
+across all training sets. The 100%-in-domain checkpoint is therefore withdrawn.
+The replacement candidate is the 0.5 × clean v6 + 0.5 × all-datasets fine-tune soup
+at `checkpoints/balanced_v1.1-1222.pt` (HF package rebuilt in `dist/hf-v1.1-1222`):
+Hanzihai 20k **0.8590 / 0.7520** overall/unencoded, WS2024 **0.9491**, Ext J
+**0.9512** `vs_char` / 0.7355 `vs_ids`. This beats clean v6 on Hanzihai (+1.32
+overall / +1.97 unencoded) and WS2024 (+0.09) with a small Ext J drop (−0.32 /
+−0.16). The fine-tune component used all labelled datasets (Hanzihai 20k, WS2024,
+Novel-IDS, full yedict), so these are not clean held-out results; v1.1-1221 remains
+the clean reference. Details: [`docs/2026-12-22-balanced-all-datasets.md`](docs/2026-12-22-balanced-all-datasets.md).
+Hugging Face's cached token expired before this replacement could be uploaded
+(`401 Invalid user token`); the old 100% `v1.1-1222` is still on the Hub until a
+new token is provided. 
+
 ## Judging a checkpoint
 
 Three checks are needed before comparing a result with anyone else's, because

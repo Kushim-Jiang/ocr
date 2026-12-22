@@ -3683,3 +3683,24 @@ embedding，而是在 cross-attention 上给「当前 token 所属盒子之外�
   v1.1+ 已将 Ext J 纳入训练，且 compact 输出使 `vs_ids` 不能与 v1.0 直接比。
 - **结论**：跨数据集/泛化用 v1.1-1221（或 clean v6）；v1.1-1222 仅适合固定
   Hanzihai 20k 目标。
+
+## 5.57 2026-12-22：撤回 100% 域内版，改为多训练集均衡 soup
+
+用户澄清目标不是 Hanzihai 100%，而是所有训练集都尽量高。于是从昨天的 clean
+v6 出发做两组均衡训练，并做权重 soup：
+
+1. **A**：full yedict（含 Hanzihai 20k 与 Ext J）+ Hanzihai 20k ≈×5 + v6 伪标签
+   1 份，823,553 行，1 epoch。Hanzihai 0.8448 / unencoded 0.7237，WS2024
+   0.9365，Ext J 0.9421/0.7289，未超过 v6。
+2. **B（全部有标签集合）**：full yedict + Hanzihai 20k ≈×20 + 伪标签 A×8/B×16 +
+   WS2024 ×10 + Novel-IDS ×10，1,546,490 行，1 epoch。Hanzihai
+   0.8694/0.7691，但 WS2024 0.8605、Ext J 0.8742/0.6772，不均衡。
+3. **Soup**：0.5×v6 + 0.5×B，单个 checkpoint（`checkpoints/balanced_v1.1-1222.pt`）：
+   Hanzihai **0.8590 / 0.7520**、any@5 0.9283；WS2024 **0.9491**；Ext J
+   **0.9512/0.7355**。相对 v6：Hanzihai +1.32/+1.97，WS2024 +0.09，Ext J
+   −0.32/−0.16；相对 v1.1-1221：Hanzihai +2.60/+4.72。
+4. **口径**：B 训练含 WS2024 / Novel-IDS，因此 soup 的 WS/Ext J 指标也带域内
+   成分；v1.1-1221 仍是 clean 发布。旧的 100% in-domain 1222 已撤回。
+5. **发布状态**：`dist/hf-v1.1-1222` 已换成 balanced soup；但本轮 HF token 失效
+   （401 Invalid user token），Hub 上的 v1.1-1222 仍是旧 100% 模型，待刷新 token
+   后替换 tag。完整报告：`docs/2026-12-22-balanced-all-datasets.md`。
