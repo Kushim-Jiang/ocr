@@ -445,9 +445,12 @@ overall / +1.97 unencoded) and WS2024 (+0.09) with a small Ext J drop (−0.32 /
 −0.16). The fine-tune component used all labelled datasets (Hanzihai 20k, WS2024,
 Novel-IDS, full yedict), so these are not clean held-out results; v1.1-1221 remains
 the clean reference. Details: [`docs/2026-12-22-balanced-all-datasets.md`](docs/2026-12-22-balanced-all-datasets.md).
-Hugging Face's cached token expired before this replacement could be uploaded
-(`401 Invalid user token`); the old 100% `v1.1-1222` is still on the Hub until a
-new token is provided. 
+The corrected balanced release is now on Hugging Face: main commit
+`7215f634809fc4ed12d158548696ffe7dec0b7ec`, tag `v1.1-1222` (the old
+100%-in-domain commit `980ccdd5` is withdrawn). The clean tag `v1.1-1221` is
+retained because it is the held-out reference; the balanced soup is not worse
+overall (Hanzihai +2.60 overall / +4.72 unencoded, WS2024 +0.19, Ext J −0.23 /
+−0.14 versus 1221), so the requested 1221 deletion condition was not met. 
 
 ### 2026-12-22 handwriting feasibility
 

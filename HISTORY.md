@@ -3701,9 +3701,13 @@ v6 出发做两组均衡训练，并做权重 soup：
    −0.32/−0.16；相对 v1.1-1221：Hanzihai +2.60/+4.72。
 4. **口径**：B 训练含 WS2024 / Novel-IDS，因此 soup 的 WS/Ext J 指标也带域内
    成分；v1.1-1221 仍是 clean 发布。旧的 100% in-domain 1222 已撤回。
-5. **发布状态**：`dist/hf-v1.1-1222` 已换成 balanced soup；但本轮 HF token 失效
-   （401 Invalid user token），Hub 上的 v1.1-1222 仍是旧 100% 模型，待刷新 token
-   后替换 tag。完整报告：`docs/2026-12-22-balanced-all-datasets.md`。
+5. **发布状态**：`dist/hf-v1.1-1222` 已换成 balanced soup，HF 已上传 main
+   commit `7215f634809fc4ed12d158548696ffe7dec0b7ec`，tag `v1.1-1222` 已从旧
+   100% commit `980ccdd5` 移到该 balanced commit；模型 LFS sha256 为
+   `27ba052feda9c5f710f3f70b397506b1789732901aa53831d1b132dcbf206c1b`。
+   `v1.1-1221` clean tag 保留；balanced 1222 相对 1221 的 Hanzihai/WS2024 更好，
+   Ext J 略低，未满足删除 1221 的条件。完整报告：
+   `docs/2026-12-22-balanced-all-datasets.md`。
 
 ## 5.58 2026-12-22：手写单字 → IDS 可行性小实验
 

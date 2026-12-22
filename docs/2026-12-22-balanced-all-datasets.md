@@ -78,8 +78,11 @@ WS2024 +0.19，Ext J vs_char −0.23、vs_ids −0.14。它比 v6 更偏 Hanziha
 ## 4. 发布状态
 
 - `dist/hf-v1.1-1222` 已换成 balanced soup 的模型、config、metrics 和模型卡。
-- 但本轮 HF 上传时 access token 返回 `401 Invalid user token`（缓存 token 和
-  `stored_tokens` 中的 token 都失效）；因此 **Hugging Face 的 `v1.1-1222` 目前仍是
-  旧的 100% in-domain checkpoint，尚未换成 balanced soup**。
-- 需要重新执行 Hugging Face 登录/刷新 token 后，才能把 `v1.1-1222` 更新为
-  `balanced_v1.1-1222.pt`，并重建 tag。旧 `v1.1-1221` clean 发布不受影响。
+- HF 上传已完成：main commit `7215f634809fc4ed12d158548696ffe7dec0b7ec`，
+  tag `v1.1-1222` 已改指这个 balanced commit；旧的 100% in-domain commit
+  `980ccdd5` 不再是 `v1.1-1222`。模型 LFS sha256：
+  `27ba052feda9c5f710f3f70b397506b1789732901aa53831d1b132dcbf206c1b`。
+- `v1.1-1221` 仍指向 clean 版（`fde6d75`）。balanced soup 相对 1221：
+  Hanzihai overall +2.60、unencoded +4.72，WS2024 +0.19，Ext J vs_char −0.23 /
+  vs_ids −0.14；整体不差，因此没有满足“1222 不如 1221 就删除 1221”的条件。
+- 若用户希望无论指标如何只保留一个版本，需要另行确认删除目标。
