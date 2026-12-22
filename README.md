@@ -449,6 +449,19 @@ Hugging Face's cached token expired before this replacement could be uploaded
 (`401 Invalid user token`); the old 100% `v1.1-1222` is still on the Hub until a
 new token is provided. 
 
+### 2026-12-22 handwriting feasibility
+
+A small proof-of-concept on CASIA-HWDB1.1 shows a large domain gap but also a
+large trainable margin: after inverting the white-on-black CASIA images, the
+balanced soup scores only 0.0365 `vs_ids` top-1 (7,756 samples); 13 epochs of
+single-character handwriting fine-tuning on 23,627 CASIA images raises it to
+0.4945 with any@5 0.6974. The train/test character sets in these single chunks
+overlap by only 15 characters, so this is mostly style transfer to handwriting
+unseen in the fine-tune data (though the base model saw rendered forms). The
+fine-tune without replay forgets print data (Hanzihai 2k 0.866 → 0.740, WS2024
+2k 0.944 → 0.803), so joint/replay training is required. Full protocol, caveats
+and next steps: [`docs/2026-12-22-handwriting-ids-feasibility.md`](docs/2026-12-22-handwriting-ids-feasibility.md).
+
 ## Judging a checkpoint
 
 Three checks are needed before comparing a result with anyone else's, because

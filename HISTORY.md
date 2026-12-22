@@ -3704,3 +3704,23 @@ v6 出发做两组均衡训练，并做权重 soup：
 5. **发布状态**：`dist/hf-v1.1-1222` 已换成 balanced soup；但本轮 HF token 失效
    （401 Invalid user token），Hub 上的 v1.1-1222 仍是旧 100% 模型，待刷新 token
    后替换 tag。完整报告：`docs/2026-12-22-balanced-all-datasets.md`。
+
+## 5.58 2026-12-22：手写单字 → IDS 可行性小实验
+
+完整报告：[`docs/2026-12-22-handwriting-ids-feasibility.md`](docs/2026-12-22-handwriting-ids-feasibility.md)
+
+1. **数据/预处理**：CASIA-HWDB1.1 单字数据两个分片；训练 23,627 张，测试
+   7,756 张（3,755 个 GB2312 字）；CASIA 原图是黑底白字，必须反相；长宽比
+   不固定，按长边补正方形更好。
+2. **基线**：balanced soup 在反相前 0.0001，反相后 0.0365；反相 + padding
+   的 2k 子集为 0.0516。手写域 gap 极大。
+3. **微调**：从 balanced soup 在 23.6k CASIA 单字上微调 3 epoch → 2k 子集
+   0.3543；再 10 epoch（共 13）→ raw 0.4786 / padded 0.4910，全集
+   **0.4945**、any@5 **0.6974**。训练 loss 1.14 → 0.64，仍未收敛。
+4. **口径**：该 train/test 分片字符交集只有 15 个，所以几乎是在测试“没在
+   手写训练切片见过的字”的风格迁移；但基础模型在印刷体预训练中见过这些字，
+   且这不是 CASIA 官方全量 writer-disjoint 协议。
+5. **遗忘**：直接微调后 Hanzihai 2k 0.866→0.740、WS2024 2k 0.944→0.803，
+   因此要联合训练/replay/adapter，不能裸替换通用模型。
+6. **结论**：可行，且有显著提升空间；当前 49.4% 仍远低于印刷版。开放词表的
+   未编码/生僻手写还需要专门采集与标注。
