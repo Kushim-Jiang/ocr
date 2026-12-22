@@ -445,12 +445,16 @@ overall / +1.97 unencoded) and WS2024 (+0.09) with a small Ext J drop (−0.32 /
 −0.16). The fine-tune component used all labelled datasets (Hanzihai 20k, WS2024,
 Novel-IDS, full yedict), so these are not clean held-out results; v1.1-1221 remains
 the clean reference. Details: [`docs/2026-12-22-balanced-all-datasets.md`](docs/2026-12-22-balanced-all-datasets.md).
-The corrected balanced release is now on Hugging Face: main commit
-`7215f634809fc4ed12d158548696ffe7dec0b7ec`, tag `v1.1-1222` (the old
-100%-in-domain commit `980ccdd5` is withdrawn). The clean tag `v1.1-1221` is
-retained because it is the held-out reference; the balanced soup is not worse
-overall (Hanzihai +2.60 overall / +4.72 unencoded, WS2024 +0.19, Ext J −0.23 /
-−0.14 versus 1221), so the requested 1221 deletion condition was not met. 
+The final `v1.1-1222` release is instead the clean v6 checkpoint
+`checkpoints/full2_hz_bal50_pseudoA16_B32_v6_last.pt` (packaged as
+`dist/hf-v1.1-1222`, main commit
+`01de443d515328db4a4baa807f81cdd143c87980`): Hanzihai 20k **0.8458 / 0.7323**
+overall/unencoded (0.8488 / 0.7399 with len-alpha 2.5), WS2024 **0.9482**, Ext J
+**0.9544** `vs_char` / 0.7371 `vs_ids`. Every primary top-1 score is higher than
+v1.1-1221; the only lower secondary numbers are Hanzihai encoded (0.9759 vs
+0.9798) and WS2024 any@5 (0.9694 vs 0.9700). The balanced soup and the
+100%-in-domain 1222 are not on the Hub; clean `v1.1-1221` is retained. The
+precise top-1 table is in `dist/hf-v1.1-1222/README.md`.
 
 ### 2026-12-22 handwriting feasibility
 

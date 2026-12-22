@@ -75,7 +75,20 @@ WS2024 +0.19，Ext J vs_char −0.23、vs_ids −0.14。它比 v6 更偏 Hanziha
 - B 的训练日志：`temp/all_datasets_bal.log`；
 - 本地 HF 包：`dist/hf-v1.1-1222`（已按 soup 重新构建；见下）。
 
-## 4. 发布状态
+## 4. 发布状态（后续更新）
+
+最终用户要求“保留 1221、把 1222 换成一个优于 1221 的模型”。综合比较后，
+`v1.1-1222` 最终改为 **clean v6**（`checkpoints/full2_hz_bal50_pseudoA16_B32_v6_last.pt`），
+HF main commit `01de443d515328db4a4baa807f81cdd143c87980`、tag `v1.1-1222`；
+balanced soup 只保留在本地备份（`dist/hf-v1.1-1222-balanced`、
+`checkpoints/balanced_v1.1-1222.pt`），不再作为 1222 发布。clean v6 相对 1221
+主指标 top-1 全部更高：Hanzihai 0.8458/0.7323 vs 0.8330/0.7048，WS2024 0.9482
+vs 0.9472，Ext J 0.9544/0.7371 vs 0.9535/0.7369；次指标 Hanzihai encoded 与
+WS2024 any@5 略低（0.9759 vs 0.9798；0.9694 vs 0.9700）。`v1.1-1221` 保留。
+
+以下为 balanced soup 当时的发布记录：
+
+## 4.1 Balanced soup 发布记录
 
 - `dist/hf-v1.1-1222` 已换成 balanced soup 的模型、config、metrics 和模型卡。
 - HF 上传已完成：main commit `7215f634809fc4ed12d158548696ffe7dec0b7ec`，
