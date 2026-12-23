@@ -456,6 +456,21 @@ v1.1-1221; the only lower secondary numbers are Hanzihai encoded (0.9759 vs
 100%-in-domain 1222 are not on the Hub; clean `v1.1-1221` is retained. The
 precise top-1 table is in `dist/hf-v1.1-1222/README.md`.
 
+### 2026-12-23 handwriting joint release
+
+`v1.1-1223` is now on Hugging Face (main commit
+`728c99c0928c3de9275dd0bd5bc996463de14a44`) as a 90% / 10% soup of
+`joint_all3_e2` and clean v6. It uses CASIA-HWDB 1.0/1.1/1.2 (1,022,196
+handwriting rows) plus general replay: Hanzihai 20k **0.8603**, WS2024
+**0.9401**, Ext J **0.9476/0.7326**, CASIA 1.1 test1/test2 **0.8027/0.6753**.
+The hand specialist `joint_all3_e2` is the separate tag `v1.1-1223-hand`
+(1.1 test1/test2 **0.8235/0.7123**). The clean `v1.1-1222` remains the strongest
+general model; its Hanzihai/WS2024/Ext J are 0.8458/0.9482/0.9544, so the mixed
+release trades a small WS/Ext J drop for +1.45 Hanzihai and a large hand gain.
+A local browser sketchpad is in [tools/handwrite_demo.py](tools/handwrite_demo.py)
+(http://127.0.0.1:8899); full report:
+[docs/2026-12-23-handwriting-joint.md](docs/2026-12-23-handwriting-joint.md).
+
 ### 2026-12-22 handwriting feasibility
 
 A small proof-of-concept on CASIA-HWDB1.1 shows a large domain gap but also a

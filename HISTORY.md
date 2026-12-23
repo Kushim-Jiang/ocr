@@ -3740,3 +3740,23 @@ main commit `01de443d515328db4a4baa807f81cdd143c87980`，tag `v1.1-1222`；
 WS2024 0.9482 vs 0.9472，Ext J 0.9544/0.7371 vs 0.9535/0.7369；次指标
 Hanzihai encoded 0.9759 vs 0.9798、WS2024 any@5 0.9694 vs 0.9700 略低。
 模型 LFS sha256：`926c71df0d4c404a4d5cdafc3a30721dea97de2b06a01a1f8a46d88bf70305cd`。
+
+## 5.60 2026-12-23：v1.1-1223 手写联合优化并发布
+
+- 使用 CASIA-HWDB1.0/1.1/1.2 共 **1,022,196** 张手写单字（1.0/1.1/1.2 分别为
+  465,277 / 343,050 / 213,869）；联合混合 2,468,329 行，手写占 41.4%。
+- 从 clean v6 出发：J1（1.1 train only，open-vocab）1.1 test1 0.5571；
+  Expanded all1 0.6187；hand_expand2 0.7852；Joint all3 0.8091；
+  Joint all3 e2（手写专家）0.8235。
+- 最终默认 `v1.1-1223` = 90% joint_all3_e2 + 10% clean v6：
+  CASIA 1.1 test1/test2 **0.8027 / 0.6753**；Hanzihai 0.8603，WS2024 0.9401，
+  Ext J 0.9476/0.7326。`v1.1-1223-hand` = joint_all3_e2：
+  手写 **0.8235 / 0.7123**，Hanzihai 0.8619，WS2024 0.9380，Ext J 0.9432/0.7289。
+- 相对 clean v6，默认模型 Hanzihai +1.45 但 WS2024 -0.81、Ext J -0.68；
+  clean `v1.1-1222` 保留为通用最强版本。手写 test2 明显低于 test1，两者都报。
+- HF main commit `728c99c0928c3de9275dd0bd5bc996463de14a44`，tag
+  `v1.1-1223`；`v1.1-1223-hand` 为 `1da8c4fcb71a128ab4d3b525b566de20b743cd9e`。
+  `v1.1-1221` / `v1.1-1222` 保留。
+- 另加本地手写试写台 [`tools/handwrite_demo.py`](tools/handwrite_demo.py)
+  （http://127.0.0.1:8899）：canvas 写单字，输出 top-5 IDS，并用 yedict 反查字符；
+  支持三模型选择/对比。完整报告：[`docs/2026-12-23-handwriting-joint.md`](docs/2026-12-23-handwriting-joint.md)。
